@@ -58,6 +58,8 @@ Describe a label in your own words and new mail is sorted into it. Move mail in 
 3. Add your mail: Gmail, QQ, NetEase, or anything with IMAP. Gmail wants an [app password](https://myaccount.google.com/apppasswords).
 4. Add an AI key in Settings: Claude, or any service that speaks OpenAI's format. You pay that service directly.
 
+<sub>mailo is young and not notarized by Apple yet. The [install script](install.sh) is short, so read it first if you like. After an update macOS may ask for your Keychain password once. To build it yourself: install [Bun](https://bun.sh) and [Native Shell](https://nsh.dev), then `sh app/tools/package.sh out`.</sub>
+
 ## Privacy
 
 Your mail is stored on your own computer, your passwords and key in its keychain. What the AI reads goes to the service you chose and to nobody else. Sender pictures are looked up by domain, from the sender's site or Google's icon service, and by number for QQ addresses.
@@ -66,4 +68,8 @@ Your mail is stored on your own computer, your passwords and key in its keychain
 
 Free for personal use, study and research, and for schools, charities and public bodies, under [PolyForm Noncommercial](LICENSE). Commercial use needs a separate agreement: open an issue.
 
-<sub>mailo is young and not notarized by Apple yet. The [install script](install.sh) is short, so read it first if you like. After an update macOS may ask for your Keychain password once. To build it yourself: install [Bun](https://bun.sh) and [Native Shell](https://nsh.dev), then `sh app/tools/package.sh out`.</sub>
+<div align="center">
+  <br>
+  <img src="assets/icon.png" alt="mailo" width="100">
+  <p><sub>Developed by <a href="https://github.com/indexss"><strong>indexss</strong></a></sub></p>
+</div>
