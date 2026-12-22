@@ -1,11 +1,17 @@
-# A tag v1.2.3 builds mailo on both kinds of Mac and publishes it. By hand, it only builds.
+# A tag v1.2.3 builds mailo on both kinds of Mac and publishes it. By hand, it only builds, unless you name a tag to publish.
 name: release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: A tag to build and publish, such as v0.1.0
+        default: ""
 permissions:
   contents: write
+env:
+  TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
 jobs:
   build:
     strategy:
@@ -14,6 +20,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG || github.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
@@ -24,21 +32,25 @@ jobs:
       - name: Test
         working-directory: app
         run: nsh check && bun test ./core/test
+      # With Rust at hand, nsh compiles its own runner for many minutes. Without it, it takes the released one.
       - name: Package
-        run: sh app/tools/package.sh out
+        run: |
+          while c=$(command -v cargo); do sudo mv "$c" "$c.off"; done
+          rm -f "$HOME/.cargo/bin/cargo"
+          sh app/tools/package.sh out
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}
           path: out/mailo-macos-*
           if-no-files-found: error
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" mailo-macos-* --repo "$GITHUB_REPOSITORY" --title "mailo ${GITHUB_REF_NAME#v}" --generate-notes
+      - run: gh release create "$TAG" mailo-macos-* --verify-tag --repo "$GITHUB_REPOSITORY" --title "mailo ${TAG#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
