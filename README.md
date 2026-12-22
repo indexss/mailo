@@ -21,11 +21,23 @@ Every mail gets a clear title and a few short points in your language. The origi
 
 <img src="assets/summary.png" alt="A German letter, summed up in three English points">
 
+### To-dos
+
+The AI reads each new mail and writes down what you have to do, with the deadline if the mail names one. One click opens the mail it came from.
+
+<img src="assets/todos.png" alt="A mail that asks for an answer by Friday, and the to-do made from it">
+
 ### Assistant
 
 Ask about your mail, or tell it what to do: find, sort, archive, delete, draft a reply. It asks before it moves or deletes mail, and you can undo what it did.
 
 <img src="assets/assistant.png" alt="The assistant lists promotions to delete and waits for a yes">
+
+### Memory
+
+The assistant keeps learning what you like. Tell it once, and it changes its rules on the spot. It also picks up habits from what you star, what you archive, and how you change your to-dos. You can read, edit or erase everything it has learned.
+
+<img src="assets/memory.png" alt="The assistant adds a rule after one remark, beside the list of habits it has learned">
 
 ### Suggestions
 
