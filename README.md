@@ -55,14 +55,14 @@ Describe a label in your own words and new mail is sorted into it. Move mail in 
 
 1. Run the line above. mailo is out first on macOS 14 and newer, Apple silicon or Intel, with more systems to follow. The same line updates it.
 2. Look around: the sample mailbox needs no account.
-3. Add your mail: Gmail, QQ, NetEase, or anything with IMAP. Gmail wants an [app password](https://myaccount.google.com/apppasswords).
-4. Add an AI key in Settings: Claude, or any service that speaks OpenAI's format. You pay that service directly.
+3. Add your mail: any mailbox you can sign in to over IMAP with a password. Some providers want an app password in place of your usual one.
+4. Add the key of your AI service in Settings. Most services work, and you pay yours directly.
 
 <sub>mailo is young and not notarized by Apple yet. The [install script](install.sh) is short, so read it first if you like. After an update macOS may ask for your Keychain password once. To build it yourself: install [Bun](https://bun.sh) and [Native Shell](https://nsh.dev), then `sh app/tools/package.sh out`.</sub>
 
 ## Privacy
 
-Your mail is stored on your own computer, your passwords and key in its keychain. What the AI reads goes to the service you chose and to nobody else. Sender pictures are looked up by domain, from the sender's site or Google's icon service, and by number for QQ addresses.
+Your mail is stored on your own computer, your passwords and key in its keychain. What the AI reads goes to the service you chose and to nobody else. Sender pictures are looked up on the sender's own site or a public picture service, which sees the domain, or for some addresses the account number.
 
 ## License
 
