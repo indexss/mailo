@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { setLocale, t } from "nsh/i18n";
 import { ask, CoreError, onCore, openSample, sample, start } from "./core";
 import type { Account, Action, Address, Body, Briefing, Desk, Draft, Folder, Idea, Label, Language, Look, Mail, Past, ServerState, Settings, Signature, Talk, Todo } from "./core/types";
-import { LOCKED, NO_ORIGINAL, TWICE } from "./core/types";
+import { IMAP_OFF, LOCKED, NO_ORIGINAL, NOT_REGISTERED, SIGN_IN_AGAIN, SIGN_IN_STOPPED, TOO_BIG, TWICE } from "./core/types";
 import { pictures as samplePictures } from "./data/avatars";
 import { group, type Told } from "./notify";
 import * as notifier from "./notifier";
@@ -412,12 +412,13 @@ export function say(text: string, undo?: () => void) {
 /** What went wrong, in the user's language where mailo knows the case. */
 /** What the system calls the place where it keeps passwords. */
 export const keeps = () => ({ store: t(platform.os === "macos" ? "store_macos" : platform.os === "windows" ? "store_windows" : "store_linux") });
-export const plain = (message: string) => (message.includes(LOCKED) ? t(platform.os === "macos" ? "error.locked" : "error.locked_ring") : message === TWICE ? t("error.twice") : message === NO_ORIGINAL ? t("error.no_original") : message);
+export const plain = (message: string) => (message.includes(LOCKED) ? t(platform.os === "macos" ? "error.locked" : "error.locked_ring") : message === TWICE ? t("error.twice") : message === NO_ORIGINAL ? t("error.no_original") : OURS[message] ? t(OURS[message]) : message);
+const OURS: Record<string, "error.sign_in_again" | "error.imap_off" | "error.not_registered" | "error.too_big" | "error.sign_in_stopped"> = { [SIGN_IN_AGAIN]: "error.sign_in_again", [IMAP_OFF]: "error.imap_off", [NOT_REGISTERED]: "error.not_registered", [TOO_BIG]: "error.too_big", [SIGN_IN_STOPPED]: "error.sign_in_stopped" };
 export const lineError = (kind?: string | null) => t(`error.${(LINE.has(kind ?? "") ? kind : "offline") as "offline"}`);
 const LINE = new Set(["offline", "badlink", "openline", "badkey", "oldserver", "newserver", "taken", "notmoved", "busy", "gone"]);
 export function explain(e: unknown): string {
   const { message, kind } = e as CoreError;
-  return kind === "login" ? t("error.login", { m: message }) : kind === "network" ? t("error.network", { m: message }) : kind === "unsure" ? t("error.unsure") : kind === "stopped" ? t("core_gone") : LINE.has(kind ?? "") ? lineError(kind) : plain(message);
+  return OURS[message] ? plain(message) : kind === "login" ? t("error.login", { m: message }) : kind === "network" ? t("error.network", { m: message }) : kind === "unsure" ? t("error.unsure") : kind === "stopped" ? t("core_gone") : LINE.has(kind ?? "") ? lineError(kind) : plain(message);
 }
 export const attempt = (p: Promise<unknown>) => void p.catch((e) => say(explain(e)));
 
@@ -584,7 +585,7 @@ export const subject = (m: Mail) => m.digest?.subject || m.subject || t("no_subj
 export const gist = (m: Mail) => m.digest?.gist || m.snippet;
 export const labelsOf = (m: Mail) => computed(() => labels().filter((l) => m.labels.includes(l.id)))();
 export const colorOf = (email: string) => accounts().find((a) => a.email === email)?.color ?? "#8e8e93";
-const PROVIDERS: Record<string, string> = { "gmail.com": "Gmail", "qq.com": "QQ", "163.com": "163", "126.com": "126", "outlook.com": "Outlook", "icloud.com": "iCloud" };
+const PROVIDERS: Record<string, string> = { "gmail.com": "Gmail", "qq.com": "QQ", "163.com": "163", "126.com": "126", "outlook.com": "Outlook", "hotmail.com": "Hotmail", "live.com": "Live", "msn.com": "MSN", "icloud.com": "iCloud" };
 /** The names the user gave the mailboxes. Not to be confused with the name people see on what the user sends. */
 const names = signal<Record<string, string>>(JSON.parse(saved.names ?? "{}"));
 export const givenName = (email: string) => names()[email] ?? "";

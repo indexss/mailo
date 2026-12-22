@@ -5,6 +5,13 @@ test("starts with signing in, and says what is wrong with an address it cannot r
   const app = await open("./App.tsx", { width: 1180, height: 760, storage: { ui: "zh" } });
   await app.waitFor("account-email");
   await app.screenshot(".nsh/shots/welcome.png");
+  // Microsoft asks for the password itself, in the browser.
+  await app.press("provider-outlook");
+  await app.waitFor("sign-in");
+  expect(app.shows("account-password")).toBe(false);
+  expect(app.shows("account-email")).toBe(false);
+  expect(app.shows("account-name")).toBe(true);
+  await app.screenshot(".nsh/shots/outlook.png");
   await app.press("provider-other");
   await app.type("account-email", "me@localhost.test");
   await app.type("account-password", "not a password");

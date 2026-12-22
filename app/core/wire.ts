@@ -1,9 +1,11 @@
 // Mail servers over TLS: a line reader, and the parts of IMAP (RFC 3501, 6851, 4315) and SMTP (RFC 5321) mailo uses.
+import { resolve4 } from "node:dns/promises";
+import { connect as plain } from "node:net";
 import { connect, type TLSSocket } from "node:tls";
 import type { Known, Own, Server } from "./types";
 
 /** `ca` trusts one more certificate; only the tests' own server uses it. */
-export type Target = Server & { ca?: string };
+export type Target = Server & { ca?: string; /** One of the machines behind the name. */ at?: string; /** Lets go of the connection. */ signal?: AbortSignal };
 export class MailError extends Error {
   constructor(message: string, readonly kind: "login" | "network" | "refused" | "locked" | "unsure"
     /** About a mailo server. */
@@ -11,6 +13,36 @@ export class MailError extends Error {
     /** Another version of the draft was sent. */
     | "gone") { super(message); }
 }
+
+/** Speaks SMTP in the open just far enough to ask for TLS. */
+function begun(host: string, port: number): Promise<ReturnType<typeof plain>> {
+  return new Promise((resolve, reject) => {
+    const socket = plain({ host, port }), steps = ["EHLO localhost\r\n", "STARTTLS\r\n"];
+    let text = "";
+    const fail = (e?: Error) => { clearTimeout(timer); socket.destroy(); reject(new MailError(`${host}: ${e?.message || "The connection was closed"}`, "network")); };
+    const timer = setTimeout(() => fail(new Error("The server did not answer in time")), 15_000), closed = () => fail();
+    socket.on("error", fail);
+    socket.on("close", closed);
+    socket.on("data", function heard(d: Buffer) {
+      text += d.toString("latin1");
+      const m = text.match(/^(?:\d{3}-[^\n]*\n)*(\d)\d{2}(?: [^\n]*)?\n/);
+      if (!m) return;
+      // Nothing said before TLS may count after it.
+      if (m[1] !== "2" || m[0].length !== text.length) { fail(new Error("The server offers no TLS")); return; }
+      text = "";
+      const next = steps.shift();
+      if (next) { socket.write(next); return; }
+      clearTimeout(timer);
+      socket.off("data", heard);
+      socket.off("error", fail);
+      socket.off("close", closed);
+      resolve(socket);
+    });
+  });
+}
+/** A password, or a token for a user whose name there may be another one. */
+export type Key = string | { token: string };
+const bearer = (user: string, token: string) => Buffer.from(`user=${user}\x01auth=Bearer ${token}\x01\x01`).toString("base64");
 
 class Wire {
   private data = Buffer.alloc(0);
@@ -25,11 +57,13 @@ class Wire {
     socket.on("close", () => end());
     socket.setTimeout(45_000, () => socket.destroy(new Error("The server did not answer in time")));
   }
-  static open({ host, port, ca }: Target): Promise<Wire> {
+  static async open({ host, port, ca, start, at, signal }: Target): Promise<Wire> {
+    const under = start ? await begun(host, port) : null;
     return new Promise((resolve, reject) => {
-      const socket = connect({ host, port, servername: host, ...(ca ? { ca } : {}) }, () => { socket.off("error", fail); resolve(new Wire(socket)); });
+      const socket = connect({ ...(under ? { socket: under } : { host: at ?? host, port }), servername: host, ...(ca ? { ca } : {}) }, () => { socket.off("error", fail); resolve(new Wire(socket)); });
       const fail = (e: Error) => reject(new MailError(`${host}: ${e.message}`, "network"));
       socket.once("error", fail);
+      signal?.addEventListener("abort", () => socket.destroy(new Error("No longer needed")), { once: true });
       setTimeout(() => { if (socket.connecting) socket.destroy(new Error("The server did not answer in time")); }, 15_000);
     });
   }
@@ -95,11 +129,49 @@ export class Imap {
   get open() { return this.wire.open; }
   close() { this.wire.close(); }
 
-  static async login(server: Target, user: string, password: string): Promise<Imap> {
+  private static good = new Map<string, string>();
+  /** Logs in where one name stands for many machines, some of which take the login and then say nothing: after `ms` without an answer the next is tried too, and the first to let us in is kept. */
+  static async loginAny(server: Target, user: string, key: Key, ms: number): Promise<Imap> {
+    const all = await resolve4(server.host).catch(() => [] as string[]), last = Imap.good.get(server.host);
+    const where: (string | undefined)[] = [...all].sort((a, b) => Number(b === last) - Number(a === last)).slice(0, 4);
+    // The name alone is tried again where it leads to one machine only: another one may answer behind it.
+    while (where.length < 3) where.push(where[0]);
+    return new Promise((resolve, reject) => {
+      const tries: AbortController[] = [];
+      let open = 0, over = false, timer: ReturnType<typeof setTimeout> | undefined;
+      const next = () => {
+        clearTimeout(timer);
+        if (over || !where.length) return;
+        const at = where.shift(), c = new AbortController();
+        tries.push(c);
+        open++;
+        timer = setTimeout(next, ms);
+        Imap.login({ ...server, at, signal: c.signal }, user, key).then((imap) => {
+          if (over) { imap.close(); return; }
+          over = true;
+          clearTimeout(timer);
+          if (at) Imap.good.set(server.host, at);
+          for (const t of tries) if (t !== c) t.abort();
+          resolve(imap);
+        }, (e) => {
+          open--;
+          if (over) return;
+          // A clear no counts, unless another machine is still being asked.
+          if (open || (where.length && !(e instanceof MailError && e.kind === "login"))) { if (!open) next(); return; }
+          over = true;
+          clearTimeout(timer);
+          reject(e);
+        });
+      };
+      next();
+    });
+  }
+  static async login(server: Target, user: string, key: Key): Promise<Imap> {
     const imap = new Imap(await Wire.open(server));
     try {
       await imap.wire.line();
-      try { await imap.run(`LOGIN ${quote(user)} ${quote(password)}`); }
+      // A refused token is explained first, and the refusal comes after an empty line.
+      try { await (typeof key === "string" ? imap.run(`LOGIN ${quote(user)} ${quote(key)}`) : imap.run(`AUTHENTICATE XOAUTH2 ${bearer(user, key.token)}`, [Buffer.from("\r\n")])); }
       catch (e) { throw e instanceof MailError && e.kind === "refused" ? new MailError(e.message, "login") : e; }
       imap.capabilities = (await imap.run("CAPABILITY")).map((r) => r.line).join(" ").toUpperCase();
       // Some Chinese providers refuse clients that do not say who they are.
@@ -325,16 +397,17 @@ export class Smtp {
       text += `${l.slice(4)} `;
       if (l[3] === "-") continue;
       if (l.startsWith(expect)) return text;
-      throw new MailError(charsetFree(`${l.slice(0, 3)} ${text.trim()}`), l.startsWith("535") || l.startsWith("534") ? "login" : "refused");
+      throw new MailError(charsetFree(`${l.slice(0, 3)} ${text.trim()}`), /^(535|534|334)/.test(l) ? "login" : "refused");
     }
   }
   private say(line: string, expect: string) { this.wire.write(`${line}\r\n`); return this.reply(expect); }
-  static async login(server: Target, user: string, password: string): Promise<Smtp> {
+  static async login(server: Target, user: string, key: Key): Promise<Smtp> {
     const smtp = new Smtp(await Wire.open(server));
     try {
-      await smtp.reply("220");
+      if (!server.start) await smtp.reply("220");
       await smtp.say("EHLO localhost", "250");
-      await smtp.say(`AUTH PLAIN ${Buffer.from(`\0${user}\0${password}`).toString("base64")}`, "235");
+      if (typeof key === "string") await smtp.say(`AUTH PLAIN ${Buffer.from(`\0${user}\0${key}`).toString("base64")}`, "235");
+      else await smtp.say(`AUTH XOAUTH2 ${bearer(user, key.token)}`, "235");
       return smtp;
     } catch (e) { smtp.close(); throw e; }
   }

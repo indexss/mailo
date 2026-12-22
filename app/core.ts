@@ -1,4 +1,4 @@
-import { locale, signal, Storage } from "nsh";
+import { locale, openUrl, signal, Storage } from "nsh";
 import process from "process";
 import type { Api, Event } from "./core/types";
 import config from "./nsh.json";
@@ -54,6 +54,28 @@ export function ask<K extends keyof Api>(method: K, params: Parameters<Api[K]>[0
     waiting.set(id, { resolve, reject });
     child.write(`${JSON.stringify({ id, method, params })}\n`);
   });
+}
+
+let leave: (() => void) | null = null;
+export const cancelSignIn = () => leave?.();
+/** Signs in on Microsoft's page in the browser and adds that mailbox. A program of its own waits for the browser, for it comes back to this computer even when the mail is kept elsewhere. */
+export async function signInMicrosoft(name: string, lang: string) {
+  leave?.();
+  const programs = config.capabilities.process.execute;
+  const who = await new Promise<{ email: string; name: string; user: string; personal: boolean; refresh: string }>((resolve, reject) => {
+    const lost = () => reject(new CoreError("mailo-core stopped", "stopped"));
+    let mine: Child;
+    try { mine = process.spawn(programs.find((p) => p.endsWith("/mailo-signin")) ?? programs[0], ["signin", `--lang=${lang}`], { stdin: "pipe", lines: true }); } catch { lost(); return; }
+    leave = () => mine.end();
+    mine.on("stdout", (line: string) => {
+      const m = JSON.parse(line);
+      if (m.open) void openUrl(m.open);
+      else if (m.who) resolve(m.who);
+      else if (m.error) reject(new CoreError(m.error.message, m.error.kind));
+    });
+    mine.on("exit", lost);
+  }).finally(() => (leave = null));
+  await ask("addAccount", { email: who.email, name: name.trim() || who.name, password: who.refresh, microsoft: { user: who.user, personal: who.personal } });
 }
 
 export async function openSample(value: string | null) {

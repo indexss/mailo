@@ -10,14 +10,15 @@ import { darken } from "./dark";
 import { drawable } from "./icon";
 import { foreign, translate, translated } from "./translate";
 import { DEMO_WORDS, demoAgent, demoBriefing, demoCompose, demoQuestions, demoSignatures, demoThoughts } from "./demo";
-import { build, escapeHtml, parse, type Parsed } from "./mime";
+import { build, escapeHtml, hidden, parse, type Parsed } from "./mime";
 import { download, leaf } from "./files";
 import { signed, tidy } from "./signature";
 import type { Secrets } from "./secrets";
 import { alike, avatarOf, same, type AccountRow, type Find, type Found, type Row, type Spot, type Store, type Way } from "./store";
 import { relink } from "./links";
-import type { Signature, Account, Action, Api, Arrival, Body, Briefing, Draft, Event, Folder, Idea, Known, Mark, Server, Past } from "./types";
-import { NO_ORIGINAL, TWICE } from "./types";
+import type { Signature, Account, Action, Address, Api, Arrival, Body, Briefing, Draft, Event, Folder, Idea, Known, Mark, Server, Past } from "./types";
+import { IMAP_OFF, NO_ORIGINAL, SIGN_IN_AGAIN, TOO_BIG, TWICE } from "./types";
+import { barred, kept as lasting, MICROSOFT, MOST, type Place as Microsoft, post, Tokens } from "./microsoft";
 import { HEAD, Imap, MailError, Smtp, type Fetched, type Query } from "./wire";
 
 const PROVIDERS: Record<string, [imap: string, smtp: string]> = {
@@ -65,8 +66,10 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   private shown = new Set<string>();
   private composing: { key: string | symbol; done: Promise<Briefing[]> } | null = null;
   private agent: Agent;
+  private tokens: Tokens;
 
-  constructor(private store: Store, private secrets: Secrets, private emit: (e: Event) => void, private options: { ca?: string; downloads?: string; outbox?: string; idle?: number; release?: number; patience?: number } = {}) {
+  constructor(private store: Store, private secrets: Secrets, private emit: (e: Event) => void, private options: { ca?: string; downloads?: string; outbox?: string; idle?: number; release?: number; patience?: number; microsoft?: Microsoft } = {}) {
+    this.tokens = new Tokens(options.microsoft ?? MICROSOFT, secrets);
     this.agent = new Agent(this, store, emit, () => this.service(), () => (this.demo ? demoAgent(store) : null));
     for (const { mail, ...at } of store.moves()) this.moving.set(mail, { ...at, tries: 0, rest: 0, waiting: 0, asked: [], last: {} });
   }
@@ -80,6 +83,26 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     if (!l) this.links.set(email, (l = { imap: null, folders: {}, queue: Promise.resolve(), seen: false, push: null, status: "ok" }));
     return l;
   }
+  /** Opens a connection to the account's mail, with its password or a token. */
+  private async enter(a: AccountRow): Promise<Imap> {
+    const server = { ...a.imap, ca: this.options.ca };
+    if (!a.microsoft) return Imap.login(server, a.email, await this.password(a));
+    // Refused with a token just made: the mailbox itself lets nobody in this way.
+    return this.withToken(a, "mail", (token) => Imap.loginAny(server, a.microsoft!, { token }, this.options.ca ? 150 : 4000)).catch((e) => { throw e instanceof MailError && e.kind === "login" && e.message !== SIGN_IN_AGAIN ? new MailError(IMAP_OFF, "login") : e; });
+  }
+  private async password(a: AccountRow): Promise<string> {
+    const p = await this.secrets.get(a.email);
+    if (!p) throw new MailError("No password is stored for this account", "login");
+    return p;
+  }
+  /** Shows a token, and once more a fresh one when it is refused: it may have been called back before its time. */
+  private async withToken<T>(a: AccountRow, what: "mail" | "graph", use: (token: string) => Promise<T>): Promise<T> {
+    try { return await use(await this.tokens.get(a.email, what)); }
+    catch (e) {
+      if (!(e instanceof MailError) || e.kind !== "login" || e.message === SIGN_IN_AGAIN) throw barred(e);
+      return await use(await this.tokens.get(a.email, what, true)).catch((x) => { throw barred(x); });
+    }
+  }
   /** Runs `work` on the account's one connection, after everything asked of it before. */
   private on<T>(account: AccountRow, work: (imap: Imap, folders: Link["folders"]) => Promise<T>): Promise<T> {
     const l = this.link(account.email);
@@ -89,9 +112,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
         const reused = !!l.imap?.open;
         try {
           if (!l.imap?.open) {
-            const password = await this.secrets.get(account.email);
-            if (!password) throw new MailError("No password is stored for this account", "login");
-            const imap = await Imap.login({ ...account.imap, ca: this.options.ca }, account.email, password);
+            const imap = await this.enter(account);
             // Meanwhile the user may have removed the account, or set it up anew: then nothing may be done in its name any more.
             if (this.links.get(account.email) !== l) { imap.close(); throw new MailError("The account was removed", "network"); }
             l.imap = imap;
@@ -144,9 +165,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       const asked = w.waiting.splice(0);
       try {
         if (!w.imap?.open) {
-          const password = await this.secrets.get(a.email);
-          if (!password) throw new MailError("No password is stored for this account", "login");
-          w.imap = await Imap.login({ ...a.imap, ca: this.options.ca }, a.email, password);
+          w.imap = await this.enter(a);
         }
         if (w.broken >= 3) w.imap.deaf = true;
         for (let first = true; !w.stop; first = false) {
@@ -169,6 +188,8 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
           if (w.imap.pushes) w.broken = 0;
           if (arrived) await this.arrive(a, w);
           if (missed && arrived && w.imap.pushes) { w.silent = true; l.push = false; this.emit({ event: "state" }); }
+          // Once it may just have been slow: it is believed again when it speaks up by itself.
+          else if (arrived && !missed && w.silent) { w.silent = false; l.push = true; this.emit({ event: "state" }); }
           if (changed) w.waiting.push(() => {});
         }
       } catch (e) {
@@ -178,9 +199,10 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
         if (w.stop || this.closed) break;
         if (since && Date.now() - since > 30_000) wait = w.broken = 0; else if (since) w.broken++;
         since = 0;
-        const refused = e instanceof MailError && (e.kind === "login" || e.kind === "locked");
+        // Microsoft now and then turns away a good token, and that locks nothing: only a new sign-in is worth a long wait.
+        const refused = e instanceof MailError && (e.kind === "locked" || (e.kind === "login" && (!a.microsoft || e.message === SIGN_IN_AGAIN)));
         // One dropped connection is normal: it is only worth telling when the next try fails too.
-        if (wait || refused || !(e instanceof MailError)) this.status(l, "error", (e as Error).message);
+        if (wait || refused || !(e instanceof MailError)) this.status(l, "error", ((a.microsoft ? barred(e) : e) as Error).message);
         // Knocking on with a password the server refuses can lock the account.
         await new Promise<void>((r) => { const t = setTimeout(r, refused ? 10 * 60_000 : wait); w.rest = () => { clearTimeout(t); r(); }; if (w.waiting.length && !refused) w.rest(); });
         w.rest = null;
@@ -400,9 +422,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       try {
         await Promise.race([end, (async () => {
           if (!imap) {
-            const password = await this.secrets.get(a.email);
-            if (!password || over) throw new MailError("No password is stored for this account", "login");
-            const fresh = await Imap.login({ ...a.imap, ca: this.options.ca }, a.email, password);
+            const fresh = await this.enter(a);
             if (over || this.closed) { fresh.close(); return; }
             imap = fresh;
             names = await this.know(a.email, imap);
@@ -667,8 +687,9 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     return { accounts, signatures: this.store.signatures, settings: { ideas: this.ideaPast, rules: this.store.rules, views: this.store.views, ai: { ...this.store.ai, hasKey: this.keyed() }, summaryLanguage: this.store.language, readFirst: this.store.readFirst, memory: this.store.memory }, labels: this.store.labels(), processing: Math.max(0, this.reading) };
   }
 
-  async addAccount(p: { email: string; name: string; password: string; imap?: Server; smtp?: Server }) {
+  async addAccount(p: Parameters<Api["addAccount"]>[0]) {
     const email = p.email.trim().toLowerCase();
+    if (p.microsoft) return this.addMicrosoft(email, p.name, p.password, p.microsoft);
     const known = PROVIDERS[email.split("@")[1]];
     const imap = p.imap ?? (known && { host: known[0], port: 993 });
     const smtp = p.smtp ?? (known && { host: known[1], port: 465 });
@@ -681,11 +702,32 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     s.c?.close();
     if (i.e || s.e) throw i.e ?? s.e;
     await this.secrets.set(email, password);
+    return this.settle(email, p.name, { imap, smtp });
+  }
+  private async addMicrosoft(email: string, name: string, refresh: string, { user, personal }: { user: string; personal: boolean }) {
+    const { imap, smtp, smtpWork } = this.tokens.place, before = await this.secrets.get(email), was = this.store.accounts().find((a) => a.email === email);
+    const a: AccountRow = { email, name, kind: "imap", imap, smtp: personal ? smtp : smtpWork, microsoft: user };
+    this.tokens.forget(email);
+    await this.secrets.set(email, lasting(refresh));
+    try {
+      // The inbox shows whether IMAP is allowed there; that sending is allowed shows in the token.
+      const [i] = await Promise.all([this.enter(a), this.tokens.get(email, "graph")]);
+      try { await i.select("INBOX"); } catch (e) { throw barred(e); } finally { i.close(); }
+    } catch (e) {
+      // What worked before goes on working.
+      this.tokens.forget(email);
+      await (was && before ? this.secrets.set(email, before) : this.secrets.delete(email));
+      throw e;
+    }
+    return this.settle(email, name, a);
+  }
+  /** Keeps an account that let mailo in, and begins with it. */
+  private settle(email: string, name: string, how: Pick<AccountRow, "imap" | "smtp" | "microsoft">) {
     this.unwatch(email);
     this.links.get(email)?.imap?.close();
     this.links.delete(email);
     this.dropFinder(email);
-    this.store.saveAccount({ signature: this.store.accounts().find((a) => a.email === email)?.signature, color: this.store.accounts().find((a) => a.email === email)?.color ?? free(this.store.accounts()), email, name: p.name.trim() || email.split("@")[0], kind: "imap", imap, smtp });
+    this.store.saveAccount({ signature: this.store.accounts().find((a) => a.email === email)?.signature, color: this.store.accounts().find((a) => a.email === email)?.color ?? free(this.store.accounts()), email, name: name.trim() || email.split("@")[0], kind: "imap", imap: how.imap, smtp: how.smtp, ...(how.microsoft ? { microsoft: how.microsoft } : {}) });
     this.emit({ event: "state" });
     void this.sync();
     return null;
@@ -698,6 +740,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     this.dropFinder(email);
     this.store.removeAccount(email);
     for (const [id, p] of this.moving) if (p.account === email) this.moving.delete(id);
+    this.tokens.forget(email);
     await this.secrets.delete(email);
     this.emit({ event: "state" });
     this.emit({ event: "changed" });
@@ -1064,16 +1107,14 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     const before = key ? this.unsure.get(key) : undefined;
     const { raw, messageId } = build({ from: { name: a.name, email: a.email }, to: d.to, cc: d.cc, subject: d.subject, text, html, ...answer, files, messageId: before });
     if (a.kind === "imap" && !(before && (await this.wentOut(a, messageId)))) {
-      const password = await this.secrets.get(a.email);
-      if (!password) throw new MailError("No password is stored for this account", "login");
-      const smtp = await Smtp.login({ ...a.smtp, ca: this.options.ca }, a.email, password);
+      const out = await this.sender(a, d.bcc, raw);
       // Never tried again by itself: a mail must not go out twice.
-      try { await smtp.send(a.email, all.map((x) => x.email), raw); } catch (e) {
+      try { await out.send(a.email, all.map((x) => x.email), raw); } catch (e) {
         if (!(e instanceof MailError && e.kind === "unsure")) throw e;
         if (key) this.unsure.set(key, messageId);
         await Bun.sleep(this.options.ca ? 50 : 3000);
         if (!(await this.wentOut(a, messageId))) throw e;
-      } finally { smtp.close(); }
+      } finally { out.close(); }
     }
     else if (a.kind !== "imap") await Bun.sleep(300);
     if (key) this.unsure.delete(key);
@@ -1088,6 +1129,13 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     if (a.kind === "imap") void this.fileSent(a, raw, messageId).catch((e) => this.emit({ event: "error", message: (e as Error).message }));
     return null;
   }
+  /** What takes a mail along: SMTP, or for a Microsoft mailbox Graph, which does not take the big ones. */
+  private async sender(a: AccountRow, bcc: Address[], raw: Buffer): Promise<{ send(from: string, to: string[], raw: Buffer): Promise<void>; close(): void }> {
+    const server = { ...a.smtp, ca: this.options.ca };
+    if (!a.microsoft) return Smtp.login(server, a.email, await this.password(a));
+    if (raw.length > MOST) return this.withToken(a, "mail", (token) => Smtp.login(server, a.microsoft!, { token })).catch((e) => { throw e instanceof MailError && e.kind === "login" && e.message !== SIGN_IN_AGAIN ? new MailError(TOO_BIG, "refused") : e; });
+    return { send: () => this.withToken(a, "graph", (token) => post(this.tokens.place, token, Buffer.concat([hidden(bcc), raw]))), close: () => {} };
+  }
   /** Mails of which the server never said whether it took them, by what is in them. */
   private unsure = new Map<string, string>();
   /** Whether the server's sent folder has a mail. */
@@ -1096,7 +1144,9 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   }
   /** Gmail and most others keep what they send. Where the server did not, this puts a copy in its sent folder. */
   private async fileSent(a: AccountRow, raw: Buffer, messageId: string) {
-    if (a.imap.host !== "imap.gmail.com") {
+    // Microsoft keeps it by itself, a little later and under another number.
+    if (a.microsoft) await Bun.sleep(this.options.ca ? 50 : 5000);
+    else if (a.imap.host !== "imap.gmail.com") {
       await Bun.sleep(this.options.ca ? 50 : 3000);
       await this.on(a, async (imap, folders) => {
         if (!folders.sent) return;

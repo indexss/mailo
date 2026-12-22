@@ -193,6 +193,8 @@ const address = (a: Address) => {
 };
 const wrap = (b: Buffer) => b.toString("base64").replace(/.{76}/g, "$&\r\n");
 
+/** The line that names those nobody is to see, where the server takes them from the mail itself and strikes them out. */
+export const hidden = (bcc: Address[]) => (bcc.length ? Buffer.from(`Bcc: ${bcc.map(address).join(",\r\n ")}\r\n`, "latin1") : Buffer.alloc(0));
 export function build(m: { from: Address; to: Address[]; cc: Address[]; subject: string; text: string; html: string; inReplyTo?: string; references?: string; files: { name: string; type: string; content: Buffer }[]; messageId?: string }): { raw: Buffer; messageId: string } {
   const messageId = m.messageId ?? `<${randomUUID()}@${m.from.email.split("@")[1]}>`;
   const part = (type: string, content: Buffer, extra: string[] = []) => [`Content-Type: ${type}`, "Content-Transfer-Encoding: base64", ...extra, "", wrap(content)].join("\r\n");

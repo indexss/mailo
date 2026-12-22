@@ -10,7 +10,7 @@ import type { Address, AiSettings, Attachment, Briefing, Desk, Digest, Draft, Fo
 export const VERSION = 8;
 /** What a new mailo starts with. */
 export const MODEL = "claude-sonnet-5-6";
-export type AccountRow = { email: string; name: string; kind: "imap" | "demo"; color?: string; imap: Server; smtp: Server; /** The number of one of `signatures`. */ signature?: number };
+export type AccountRow = { email: string; name: string; kind: "imap" | "demo"; color?: string; imap: Server; smtp: Server; /** Opened with tokens from Microsoft: who signed in there. */ microsoft?: string; /** The number of one of `signatures`. */ signature?: number };
 export type Row = {
   id: number; account: string; folder: Folder; uid: number | null; msgid: string; refs: string; sender: string; email: string; to_json: string; cc_json: string;
   subject: string; snippet: string; date: number; unread: number; starred: number; verified: number | null; attachments: string; text: string; html: string | null; partial: number; kept: number; reply_to: string;
@@ -216,6 +216,13 @@ export class Store {
         .filter((r) => (m.messageId && r.uid === null && folder === "sent") || (same(r, m, !extra.partial) && (m.messageId || r.date === extra.date || (!r.partial && !extra.partial))));
       const moved = like.find((r) => r.date === extra.date) ?? like[0];
       // A mail without a Message-ID is told by the time it came, which a folder built anew may count from then on.
+      // Microsoft gives what it sends a Message-ID of its own and builds the text anew.
+      if (!moved && folder === "sent" && this.accounts().find((a) => a.email === account)?.microsoft) {
+        const to = (l: { email: string }[]) => l.map((x) => x.email.toLowerCase()).sort().join();
+        const mine = this.db.query<Row, [string, number]>("SELECT * FROM mails WHERE account = ? AND folder = 'sent' AND uid IS NULL AND abs(date - ?) < 600000 ORDER BY date").all(account, extra.date || m.date)
+          .find((r) => plainly(r.subject) === plainly(m.subject) && to(JSON.parse(r.to_json)) === to(m.to));
+        if (mine) { this.db.query("UPDATE mails SET uid = ?, msgid = ? WHERE id = ?").run(uid, m.messageId || mine.msgid, mine.id); return { id: mine.id, fresh: false }; }
+      }
       if (moved) { this.db.query("UPDATE mails SET uid = ?1, date = CASE WHEN msgid = '' THEN coalesce(?3, date) ELSE date END WHERE id = ?2").run(uid, moved.id, extra.date || null); return { id: moved.id, fresh: false }; }
     }
     const { id } = this.db.query<{ id: number }, Record<string, string | number | null>>(`INSERT INTO mails (id, account, folder, uid, msgid, refs, sender, email, to_json, cc_json, subject, snippet, date, unread, starred, verified, attachments, text, html, partial, reply_to)

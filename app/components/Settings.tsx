@@ -1,7 +1,7 @@
 import { effect, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import { currentWindow, Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { ask } from "../core";
+import { ask, cancelSignIn, signInMicrosoft } from "../core";
 import { accent, accounts, allowed, attempt, boxName, cards, chooseNotifying, choosePictured, notifying, givenName, keepPast, nameBox, plainName, labels, pastOf, pictured, reach, chooseCards, chooseCompletion, chooseUiLanguage, completion, explain, keeps, settings, uiLanguage, type Desk, type Label, type Past, server as home } from "../state";
 import { Colors, freeColor } from "./Colors";
 import { Button, Card, Choice, Field, glass, Line, task } from "./kit";
@@ -175,11 +175,12 @@ function Remembered() {
 }
 export function openRules(at: Desk) { desk.set(at); openSettings("rules"); }
 
-type Provider = "gmail" | "qq" | "netease" | "other";
+type Provider = "gmail" | "outlook" | "qq" | "netease" | "other";
 // Google opens its pages for the account that signed in to the browser first: let the user choose which.
 const google = (page: string) => `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(`https://myaccount.google.com/${page}`)}`;
-const PAGES: Record<Provider, { label: "open_page" | "open_two_step" | "open_app_password"; url: string }[]> = {
+const PAGES: Record<Provider, { label: "open_page" | "open_outlook" | "open_two_step" | "open_app_password"; url: string }[]> = {
   gmail: [{ label: "open_two_step", url: google("signinoptions/twosv") }, { label: "open_app_password", url: google("apppasswords") }],
+  outlook: [{ label: "open_outlook", url: "https://outlook.live.com/mail/0/options/mail/forwarding" }],
   qq: [{ label: "open_page", url: "https://mail.qq.com" }],
   netease: [{ label: "open_page", url: "https://mail.163.com" }],
   other: [],
@@ -192,33 +193,39 @@ export function AddAccount(props: { done?: () => void }) {
   const imap = signal(""), smtp = signal("");
   const work = task();
   const server = (s: string, port: number) => { const [host, p] = s.trim().split(":"); return { host, port: Number(p) || port }; };
+  const microsoft = () => provider() === "outlook";
   const add = () => void work.run(async () => {
-    await ask("addAccount", { email: email(), name: name(), password: password(), ...(provider() === "other" ? { imap: server(imap(), 993), smtp: server(smtp(), 465) } : {}) });
+    // There the person signs in on Microsoft's own page.
+    if (microsoft()) await signInMicrosoft(name(), t("sign_in") === "Sign in" ? "en" : "zh");
+    else await ask("addAccount", { email: email(), name: name(), password: password(), ...(provider() === "other" ? { imap: server(imap(), 993), smtp: server(smtp(), 465) } : {}) });
     for (const s of [email, name, password]) s.set("");
     props.done?.();
   }, explain);
-  const complete = () => email().includes("@") && password() && (provider() !== "other" || (imap().trim() && smtp().trim()));
+  const complete = () => microsoft() || (email().includes("@") && password() && (provider() !== "other" || (imap().trim() && smtp().trim())));
   return (
     <View>
       <View class="flex-row pb-3">
-        <Choice id="provider" value={provider()} options={[{ value: "gmail" as const, label: "Gmail" }, { value: "qq" as const, label: t("qq_mail") }, { value: "netease" as const, label: t("netease") }, { value: "other" as const, label: t("other_mail") }]} onChange={(p) => { provider.set(p); work.error.set(null); }} />
+        <Choice id="provider" value={provider()} options={[{ value: "gmail" as const, label: "Gmail" }, { value: "outlook" as const, label: "Outlook" }, { value: "qq" as const, label: t("qq_mail") }, { value: "netease" as const, label: t("netease") }, { value: "other" as const, label: t("other_mail") }]} onChange={(p) => { if (work.busy()) return; provider.set(p); work.error.set(null); }} />
       </View>
       <Card>
-        <Line first label={t("address")}><Field id="account-email" focus value={email()} hint={{ gmail: "name@gmail.com", qq: "12345678@qq.com", netease: "name@163.com", other: "name@example.com" }[provider()]} onChange={email.set} /></Line>
-        <Line label={t("your_name")}><Field id="account-name" value={name()} hint={t("name_hint")} onChange={name.set} /></Line>
-        <Line label={t(provider() === "gmail" ? "app_password" : provider() === "other" ? "password" : "auth_code")}><Field id="account-password" secret value={password()} onChange={password.set} onSubmit={add} /></Line>
+        <If when={!microsoft()}><Line first label={t("address")}><Field id="account-email" focus value={email()} hint={{ gmail: "name@gmail.com", qq: "12345678@qq.com", netease: "name@163.com", other: "name@example.com", outlook: "" }[provider()]} onChange={email.set} /></Line></If>
+        <Line first={microsoft()} label={t("your_name")}><Field id="account-name" value={name()} hint={t("name_hint")} onChange={name.set} /></Line>
+        <If when={!microsoft()}><Line label={t(provider() === "gmail" ? "app_password" : provider() === "other" ? "password" : "auth_code")}><Field id="account-password" secret value={password()} onChange={password.set} onSubmit={add} /></Line></If>
         <If when={provider() === "other"}>
           <Line label="IMAP"><Field id="account-imap" value={imap()} hint="imap.example.com:993" onChange={imap.set} /></Line>
           <Line label="SMTP"><Field id="account-smtp" value={smtp()} hint="smtp.example.com:465" onChange={smtp.set} /></Line>
         </If>
       </Card>
-      <Note>{`${t(`${provider()}_help`)} ${t(home().address ? "password_note_server" : "password_note", keeps())}`}</Note>
+      <Note>{microsoft() ? t("outlook_help") : `${t(`${provider()}_help`)} ${t(home().address ? "password_note_server" : "password_note", keeps())}`}</Note>
       <View class="flex-row gap-4 px-3.5 pt-1.5">
         <Each of={PAGES[provider()]}>{(p, i) => <Text role="button" testID={`open-page-${i()}`} class="text-[12px]" style={{ color: accent() }} onPress={() => void openUrl(p().url)}>{t(p().label)}</Text>}</Each>
       </View>
       <If when={provider() === "gmail"}><Note>{t("gmail_unavailable")}</Note></If>
       <Wrong text={work.error()} />
-      <View class="flex-row justify-end pt-3"><Button id="sign-in" primary label={t(work.busy() ? "signing_in" : "sign_in")} disabled={work.busy() || !complete()} onPress={add} /></View>
+      <View class="flex-row items-center justify-end gap-2 pt-3">
+        <If when={microsoft() && work.busy()}><Button id="sign-in-cancel" label={t("cancel")} onPress={cancelSignIn} /></If>
+        <Button id="sign-in" primary label={t(work.busy() ? (microsoft() ? "waiting_browser" : "signing_in") : microsoft() ? "sign_in_microsoft" : "sign_in")} disabled={work.busy() || !complete()} onPress={add} />
+      </View>
     </View>
   );
 }

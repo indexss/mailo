@@ -16,8 +16,8 @@ app=$(cd "$(dirname "$0")/.." && pwd)
 copy=${MAILO_COPY:-${TMPDIR:-/tmp}/mailo-check}
 mkdir -p "$copy/bin" "$copy/.nsh/shots" "$copy/logs"
 rsync -a --delete --exclude .nsh --exclude bin --exclude logs "$app/" "$copy/"
-# The first program in nsh.json is the core.
-sed "s#\"/[^\"]*/mailo-core\"#\"$copy/bin/mailo-core\"#" "$app/nsh.json" > "$copy/nsh.json"
+# The first program in nsh.json is the core; it signs in as well.
+sed "s#\"/[^\"]*/mailo-core\"#\"$copy/bin/mailo-core\"#; s#\"/[^\"]*/mailo-signin\"#\"$copy/bin/mailo-core\"#" "$app/nsh.json" > "$copy/nsh.json"
 cd "$copy" || exit 1
 rm -rf logs; mkdir logs
 bun build --compile --minify --bytecode core/main.ts --outfile bin/mailo-core > logs/build.txt 2>&1 || { cat logs/build.txt; exit 1; }

@@ -29,6 +29,10 @@ export class FakeMail {
   cut: { at: RegExp; when: "before" | "after"; times: number } | null = null;
   /** Says no to a command, as often as `times` says. */
   no: { at: RegExp; times: number } | null = null;
+  /** Takes only tokens, as Microsoft does: which of them are good. */
+  tokens: ((token: string) => boolean) | null = null;
+  /** As many logins get no answer at all, as from a machine that is not well. */
+  dumb = 0;
   /** Holds logins back until it is resolved. */
   gate: Promise<void> | null = null;
   /** A server that does not tell where a moved mail went. */
@@ -101,13 +105,21 @@ export class FakeMail {
         const l = line.match(/\{(\d+)\}$/);
         if (l) { literal = { head: line, left: Number(l[1]) }; say("+ go\r\n"); continue; }
         const [, tag, rest] = line.match(/^(\S+) (.*)$/)!;
-        this.commands.push(rest.startsWith("LOGIN") ? "LOGIN" : rest);
+        this.commands.push(rest.startsWith("LOGIN") ? "LOGIN" : rest.startsWith("AUTHENTICATE") ? "AUTHENTICATE" : rest);
         const done = (t = "OK done") => say(`${tag} ${t}\r\n`);
         const words = [...rest.matchAll(/"((?:\\.|[^"\\])*)"|\S+/g)].map((m) => (m[1] !== undefined ? m[1].replace(/\\(.)/g, "$1") : m[0]));
         const verb = words[0].toUpperCase();
         const cut = this.cut && this.cut.times > 0 && this.cut.at.test(rest) ? this.cut : null;
         if (cut) { cut.times--; if (cut.when === "before") { s.destroy(); return; } }
         if (this.no && this.no.times > 0 && this.no.at.test(rest)) { this.no.times--; done("NO not now"); continue; }
+        if (verb === "AUTHENTICATE") {
+          if (this.dumb > 0) { this.dumb--; return; }
+          const m = Buffer.from(words[2], "base64").toString().match(/^user=([^\x01]*)\x01auth=Bearer ([^\x01]*)\x01\x01$/);
+          ok = !!m && m[1] === this.user && !!this.tokens?.(m[2]);
+          done(ok ? "OK AUTHENTICATE completed." : "NO AUTHENTICATE failed.");
+          continue;
+        }
+        if (verb === "LOGIN" && this.tokens) { done("NO LOGIN failed."); continue; }
         if (verb === "LOGIN" && this.gate) { const wait = this.gate; ok = words[1] === this.user && words[2] === this.password; void wait.then(() => done("OK in")); continue; }
         if (verb === "LOGIN") { ok = words[1] === this.user && words[2] === this.password; done(ok ? "OK in" : "NO [AUTHENTICATIONFAILED] Invalid credentials"); continue; }
         if (verb === "CAPABILITY") { say(`* CAPABILITY IMAP4rev1 ID UIDPLUS${this.o.move === false ? "" : " MOVE"}${this.o.idle === false ? "" : " IDLE"}${this.o.gmail ? " X-GM-EXT-1" : ""}\r\n`); done(); continue; }
@@ -183,6 +195,7 @@ export class FakeMail {
         text = text.slice(end + 2);
         if (l.startsWith("EHLO")) s.write("250-localhost\r\n250-AUTH LOGIN PLAIN\r\n250 SIZE 1000000\r\n");
         else if (l.startsWith("AUTH PLAIN")) s.write(Buffer.from(l.slice(11), "base64").toString() === `\0${this.user}\0${this.password}` ? "235 in\r\n" : "535 5.7.8 Username and Password not accepted\r\n");
+        else if (l.startsWith("AUTH XOAUTH2")) s.write("535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Mailbox\r\n");
         else if (l.startsWith("MAIL")) { mail.from = l.match(/<(.*)>/)![1]; s.write("250 ok\r\n"); }
         else if (l.startsWith("RCPT")) { mail.to.push(l.match(/<(.*)>/)![1]); s.write("250 ok\r\n"); }
         else if (l === "DATA") { data = true; s.write("354 go\r\n"); }
@@ -241,4 +254,68 @@ export function fakeAi(reply: (q: { system: string; user: string; headers: Heade
     return Response.json(claude ? { stop_reason: "end_turn", content: [{ type: "thinking", thinking: "" }, { type: "text", text }] } : { choices: [{ message: { content: `\`\`\`json\n${text}\n\`\`\`` } }] });
   } });
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
+
+/** Microsoft's sign-in and the part of Graph that sends. `browse` does what the person does in the browser. */
+export class FakeMicrosoft {
+  asked: Record<string, string>[] = [];
+  posted: { token: string; raw: string }[] = [];
+  /** The tokens that open the mail, and those that send. */
+  mail = new Set<string>(); graph = new Set<string>();
+  lasting = new Set<string>();
+  life = 3600;
+  /** What the token page answers instead. */
+  wrong: { status: number; body: object } | null = null;
+  /** What sending answers instead. */
+  full: { status: number; body: object } | null = null;
+  tid = "9188040d-6c67-4c5b-b112-36a304b66dad";
+  private codes = new Map<string, URLSearchParams>();
+  private n = 0;
+  constructor(readonly user: string, readonly box: FakeMail) { box.tokens = (t) => this.mail.has(t); }
+  private server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => {
+    const path = new URL(req.url).pathname;
+    if (path === "/token") {
+      const q = Object.fromEntries(new URLSearchParams(await req.text()));
+      this.asked.push(q);
+      if (this.wrong) return Response.json(this.wrong.body, { status: this.wrong.status });
+      const no = (error: string) => Response.json({ error, error_description: `AADSTS70000: ${error}.\r\nTrace ID: x` }, { status: 400 });
+      if (q.client_id !== "test-client" || q.client_secret) return no("invalid_client");
+      if (q.grant_type === "authorization_code") {
+        const was = this.codes.get(q.code);
+        this.codes.delete(q.code);
+        const { createHash } = await import("node:crypto");
+        if (!was || was.get("redirect_uri") !== q.redirect_uri || createHash("sha256").update(q.code_verifier).digest("base64url") !== was.get("code_challenge")) return no("invalid_grant");
+      } else if (!this.lasting.has(q.refresh_token)) return no("invalid_grant");
+      // One service at a time.
+      const mail = q.scope.includes("outlook.office.com"), graph = q.scope.includes("graph.microsoft.com");
+      if (mail === graph) return no("invalid_scope");
+      const token = `access-${++this.n}`, refresh = `lasting-${this.n}`;
+      (mail ? this.mail : this.graph).add(token);
+      this.lasting.add(refresh);
+      const who = Buffer.from(JSON.stringify({ name: "Mia Müller", preferred_username: this.user, email: this.user, tid: this.tid })).toString("base64url");
+      return Response.json({ access_token: token, refresh_token: refresh, expires_in: this.life, id_token: `e30.${who}.sig` });
+    }
+    if (path === "/me/sendMail") {
+      const token = req.headers.get("authorization")?.replace("Bearer ", "") ?? "";
+      if (!this.graph.has(token)) return Response.json({ error: { code: "InvalidAuthenticationToken", message: "Access token is not good" } }, { status: 401 });
+      if (this.full) return Response.json(this.full.body, { status: this.full.status });
+      const raw = Buffer.from(await req.text(), "base64").toString("latin1");
+      this.posted.push({ token, raw });
+      // It keeps the mail itself, under a number of its own and without those nobody is to see.
+      this.box.add("Sent Messages", Buffer.from(raw.replace(/^Bcc: .*\r\n(?: .*\r\n)*/m, "").replace(/^Message-ID: .*$/m, `Message-ID: <own-${this.posted.length}@outlook.example>`), "latin1"), ["\\Seen"]);
+      return new Response(null, { status: 202 });
+    }
+    return new Response(null, { status: 404 });
+  } });
+  get place() {
+    const at = `http://127.0.0.1:${this.server.port}`, smtp = { host: "localhost", port: this.box.smtpPort };
+    return { client: "test-client", authority: at, graph: at, imap: { host: "localhost", port: this.box.imapPort }, smtp, smtpWork: smtp };
+  }
+  async browse(url: string, how: "yes" | "no" = "yes") {
+    const q = new URL(url).searchParams, code = `code-${++this.n}`, back = new URL(q.get("redirect_uri")!);
+    this.codes.set(code, q);
+    back.search = `${new URLSearchParams({ state: q.get("state")!, ...(how === "yes" ? { code } : { error: "access_denied", error_description: "The user has denied access" }) })}`;
+    return fetch(back);
+  }
+  stop() { this.server.stop(true); }
 }

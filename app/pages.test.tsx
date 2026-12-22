@@ -138,11 +138,18 @@ test("to-dos show one mailbox or all, the most urgent first, each with its deadl
   expect(app.texts().filter((x) => x === "设截止时间").length).toBe(2);
   // Nothing stands there until the line is pointed at.
   await app.screenshot(".nsh/shots/due-blank.png");
-  await app.press("text:设截止时间 >> nth=0");
-  await app.wait(400);
-  await app.screenshot(".nsh/shots/due.png");
-  for (const name of ["一", "日", `${new Date().getMonth() + 1}月`, `${new Date().getFullYear()}年`]) expect(app.texts()).toContain(name);
-  await app.press("text:15");
+  // A click anywhere else on this computer closes the panel, as it should: then it is opened again.
+  for (let left = 4; ; left--) {
+    try {
+      await app.press("text:设截止时间 >> nth=0");
+      await app.waitFor("text:一");
+      await app.wait(400);
+      await app.screenshot(".nsh/shots/due.png");
+      for (const name of ["一", "日", `${new Date().getMonth() + 1}月`, `${new Date().getFullYear()}年`]) expect(app.texts()).toContain(name);
+      await app.press("text:15");
+      break;
+    } catch (e) { if (!left) throw e; }
+  }
   await app.wait(200);
   if (app.shows("due-ok")) await app.press("due-ok");
   await app.waitUntil(() => app.texts().filter((x) => x === "设截止时间").length === 1);

@@ -158,6 +158,15 @@ app_password: { en: App password, zh: 应用专用密码 }
 auth_code: { en: Authorization code, zh: 授权码 }
 password: { en: Password, zh: 密码 }
 gmail_help: { en: "Not your Google password. Do the two steps below, choose this same address each time, and paste the 16 letters here.", zh: "不是 Google 登录密码。按下面两步做，每次都选这个邮箱，再把得到的 16 个字母粘贴到这里。" }
+outlook_help: { en: "The browser opens Microsoft's own page; mailo never sees your password. For a personal mailbox, allow IMAP first: on the web, Settings → Mail → Forwarding and IMAP.", zh: "会在浏览器里打开微软自己的登录页，mailo 看不到你的密码。个人邮箱要先在网页版打开 IMAP：设置 → 邮件 → 转发和 IMAP。" }
+open_outlook: { en: Open this setting on the web, zh: 在网页上打开这项设置 }
+sign_in_microsoft: { en: Sign in with Microsoft, zh: 用微软账号登录 }
+waiting_browser: { en: "Waiting for the browser…", zh: 等你在浏览器里登录… }
+error.sign_in_again: { en: "Microsoft wants you to sign in again: Settings, Accounts, Outlook. Your mail here stays.", zh: "微软要求重新登录：到“设置 → 账号”里选 Outlook，再登录一次。已有的邮件都会保留。" }
+error.sign_in_stopped: { en: "The sign-in was given up.", zh: 登录取消了。 }
+error.imap_off: { en: "Microsoft did not let mailo read this mailbox. Allow IMAP on the web (Settings → Mail → Forwarding and IMAP), then try again. At work or school the administrator decides.", zh: "微软没让 mailo 读取这个邮箱。请在网页版打开 IMAP（设置 → 邮件 → 转发和 IMAP），再试一次。公司或学校的邮箱由管理员决定。" }
+error.not_registered: { en: "This version of mailo cannot sign in to Microsoft yet.", zh: 这个版本的 mailo 还不能登录微软账号。 }
+error.too_big: { en: "This mail is too big to be sent from this mailbox. Leave out some of the files.", zh: 这封信太大，这个邮箱发不出去。请去掉一些附件。 }
 qq_help: { en: "Not your QQ password. In QQ Mail's settings, turn on IMAP/SMTP under Account, then create an authorization code and paste it here.", zh: 不是 QQ 密码。在 QQ 邮箱网页版的设置里找到账号，开启 IMAP/SMTP 服务，生成授权码后粘贴到这里。 }
 netease_help: { en: "Not your login password. In the web settings, turn on IMAP/SMTP, then create an authorization code and paste it here.", zh: 不是登录密码。在网页版设置里开启 IMAP/SMTP 服务，生成授权码后粘贴到这里。 }
 other_help: { en: "Your provider's help pages list its IMAP and SMTP servers.", zh: IMAP 和 SMTP 服务器地址可以在邮箱服务商的帮助页找到。 }

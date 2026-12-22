@@ -1,5 +1,5 @@
 // The core as a program. Beside a window: one JSON request a line on standard input, one JSON answer or event a line on standard output.
-// `serve`: on a server, for windows elsewhere. `link`: prints the address of that server again.
+// `signin`: the sign-in in the browser, beside a window. `serve`: on a server, for windows elsewhere. `link`: prints the address of that server again.
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,6 +7,7 @@ import { bridge } from "./bridge";
 import { seedDemo } from "./demo";
 import { type Answer, Gate, Host, type Question, wrong } from "./host";
 import { linkOf, PORT } from "./link";
+import { MICROSOFT, signIn } from "./microsoft";
 import { leaveServer, remoteOf, tryServer, useServer } from "./place";
 import { filed, keychain, memory } from "./secrets";
 import { key, serve, tailscale } from "./serve";
@@ -16,6 +17,20 @@ import { MailError } from "./wire";
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 // `--demo=N` repeats the sample mail N times, to measure a large inbox.
 const demo = process.argv.some((a) => a.startsWith("--demo"));
+
+// `--microsoft=JSON`: another place to sign in, for the tests.
+const place = () => ({ ...MICROSOFT, ...JSON.parse(option("microsoft") ?? "{}") });
+
+/** Has the person sign in with the browser of this computer, says who it was, and ends. It touches no keys and no mail, and gives up when the window lets go of it. */
+async function enter() {
+  const say = (o: object) => process.stdout.write(`${JSON.stringify(o)}\n`), c = new AbortController();
+  void (async () => { for await (const _ of Bun.stdin.stream()) { /* only its end counts */ } c.abort(); })();
+  try { say({ who: await signIn({ place: place(), open: (url) => say({ open: url }), signal: c.signal, zh: option("lang") !== "en" }) }); }
+  catch (e) { say({ error: wrong(null, e).error }); }
+  // The page that says it is done still has to reach the browser.
+  await Bun.sleep(300);
+  process.exit(0);
+}
 
 async function window() {
   const dir = option("data") ?? ".";
@@ -34,7 +49,7 @@ async function window() {
     const store = new Store(demo ? ":memory:" : join(dir, "mail.sqlite"));
     if (option("lang") === "en") store.first = "en";
     if (demo) seedDemo(store, Math.max(1, Number(option("demo")) || 1));
-    here = new Host(store, secrets, say, demo, { outbox });
+    here = new Host(store, secrets, say, demo, { outbox, microsoft: place() });
     here.start();
   }
 
@@ -100,4 +115,4 @@ async function server(only: boolean) {
 }
 
 const what = process.argv.slice(2).find((a) => !a.startsWith("-"));
-void (what === "serve" || what === "link" ? server(what === "link") : window());
+void (what === "signin" ? enter() : what === "serve" || what === "link" ? server(what === "link") : window());

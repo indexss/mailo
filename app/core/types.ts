@@ -120,11 +120,12 @@ export type Idea = { key: string; text: string; /** The mail it is about, or exa
   | { kind: "label"; name: string; rule: string; pinned?: boolean });
 /** How a mail stands to a label: given by the AI or the user, refused by the user, or nothing. */
 export type Mark = { mail: number; label: number; state: string | null; at: number };
-export type Server = { host: string; port: number };
+export type Server = { host: string; port: number; /** Begins in the open and turns to TLS then, as port 587 does. */ start?: boolean };
 
 export type Api = {
   state(p: {}): { accounts: Account[]; signatures: Signature[]; settings: Settings; labels: Label[]; processing: number };
-  addAccount(p: { email: string; name: string; password: string; imap?: Server; smtp?: Server }): null;
+  /** `microsoft`: who signed in on Microsoft's page; the password is then the lasting token from there. */
+  addAccount(p: { email: string; name: string; password: string; imap?: Server; smtp?: Server; microsoft?: { user: string; personal: boolean } }): null;
   removeAccount(p: { email: string }): null;
   /** Compares folders with the server: the five of every account, or `folders`, or those of one `account`. */
   sync(p: { folders?: Folder[]; account?: string }): null;
@@ -266,4 +267,9 @@ export type Event =
 /** What the core says when the keychain keeps the passwords to itself. */
 export const NO_ORIGINAL = "The mail this one goes back to is not here any more";
 export const TWICE = "This mail already has an open to-do";
+export const SIGN_IN_AGAIN = "Microsoft wants you to sign in again";
+export const SIGN_IN_STOPPED = "The sign-in was given up";
+export const IMAP_OFF = "IMAP is switched off for this mailbox";
+export const NOT_REGISTERED = "This mailo is not registered with Microsoft yet";
+export const TOO_BIG = "This mail is too big for this mailbox";
 export const LOCKED = "The keychain did not let mailo read its passwords";
