@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds mailo.app with everything it needs inside, and its zip: sh tools/package.sh FOLDER
 set -eu
-cd "$(dirname "$0")/.."
 mkdir -p "$1"; out=$(cd "$1" && pwd)
+cd "$(dirname "$0")/.."
 arch=$(uname -m)
 nsh package --target macos --sign - -o "$out"
 app=$out/mailo.app
