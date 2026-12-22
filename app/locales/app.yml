@@ -1,0 +1,469 @@
+_version: 2
+inbox: { en: Inbox, zh: 收件箱 }
+triage: { en: Suggestions, zh: 建议 }
+briefing: { en: Briefing, zh: 简报 }
+todos: { en: To-dos, zh: 待办 }
+starred: { en: Starred, zh: 星标 }
+sent: { en: Sent, zh: 已发送 }
+drafts: { en: Drafts, zh: 草稿 }
+archive: { en: Archive, zh: 归档 }
+trash: { en: Trash, zh: 废纸篓 }
+spam: { en: Junk, zh: 垃圾邮件 }
+labels: { en: Smart labels, zh: 智能标签 }
+accounts: { en: Accounts, zh: 账号 }
+settings: { en: Settings, zh: 设置 }
+settings_menu: { en: "Settings…", zh: 设置… }
+resize_sidebar: { en: Resize the columns, zh: 调整栏宽 }
+search: { en: Search, zh: 搜索 }
+count: { en: "%{n} messages", zh: "%{n} 封邮件" }
+found: { en: "%{n} found", zh: "找到 %{n} 封" }
+empty: { en: No mail here, zh: 这里没有邮件 }
+nothing_open: { en: No mail selected, zh: 没有选中邮件 }
+reading: { en: "AI is reading %{n}", zh: "AI 正在读 %{n} 封" }
+syncing: { en: "Checking mail…", zh: 正在收信… }
+summary: { en: AI summary, zh: AI 概括 }
+summarizing: { en: "Summarizing…", zh: 正在概括… }
+no_ai: { en: Connect an AI service to get summaries, zh: 接入 AI 服务后会显示概括 }
+unverified: { en: "This sender failed authentication. It may be forged.", zh: 发件人未通过身份验证，可能是冒充的 }
+to_line: { en: "To: %{who}", zh: "收件人：%{who}" }
+cc_line: { en: "Cc: %{who}", zh: "抄送：%{who}" }
+images_blocked: { en: Remote pictures are hidden so the sender cannot see you opened this, zh: 远程图片没有加载，这样发件人不知道你打开了邮件 }
+words_only: { en: "This computer does not let mailo show web pages, so you see the words alone.", zh: "这台电脑不让 mailo 显示网页，所以这里只有文字。" }
+load_images: { en: Load pictures, zh: 加载图片 }
+loading: { en: "Loading…", zh: 正在载入… }
+saved_to: { en: Saved to Downloads, zh: 已存到「下载」 }
+compose: { en: New mail, zh: 写信 }
+reply: { en: Reply, zh: 回复 }
+reply_all: { en: Reply all, zh: 回复全部 }
+forward: { en: Forward, zh: 转发 }
+do_archive: { en: Archive, zh: 归档 }
+do_trash: { en: Delete, zh: 删除 }
+to_inbox: { en: Move to inbox, zh: 移回收件箱 }
+star: { en: Star, zh: 加星标 }
+unstar: { en: Remove star, zh: 取消星标 }
+mark_unread: { en: Mark as unread, zh: 标为未读 }
+mark_read: { en: Mark as read, zh: 标为已读 }
+add_label: { en: Labels, zh: 标签 }
+undo: { en: Undo, zh: 撤销 }
+archived: { en: "Archived %{n}", zh: "已归档 %{n} 封" }
+trashed: { en: "Deleted %{n}", zh: "已删除 %{n} 封" }
+close: { en: Close, zh: 关闭 }
+cancel: { en: Cancel, zh: 取消 }
+save: { en: Save, zh: 保存 }
+delete: { en: Delete, zh: 删除 }
+from: { en: From, zh: 发件人 }
+to: { en: To, zh: 收件人 }
+cc: { en: Cc, zh: 抄送 }
+bcc: { en: Bcc, zh: 密送 }
+cc_bcc: { en: "Cc, Bcc", zh: 抄送、密送 }
+subject: { en: Subject, zh: 主题 }
+write_here: { en: Write your mail, zh: 写正文 }
+send: { en: Send, zh: 发送 }
+sending: { en: "Sending…", zh: 正在发送… }
+sent_done: { en: Sent, zh: 已发送 }
+sent_demo: { en: "Sample mailbox: nothing was really sent", zh: 这是样例邮箱，没有真的发出 }
+drafts_gone: { en: "Deleted %{n} drafts", zh: "已删除 %{n} 封草稿" }
+drafts_delete: { en: "Delete %{n} drafts", zh: "删除这 %{n} 封草稿" }
+open_draft: { en: "Go on writing", zh: "接着写" }
+select_all: { en: "Select all", zh: "全选" }
+select_none: { en: "Deselect", zh: "取消选择" }
+picked_drafts: { en: "%{n} drafts selected", zh: "选中 %{n} 封草稿" }
+draft_kept: { en: Kept in Drafts, zh: 已存到草稿 }
+attach: { en: Attach files, zh: 添加附件 }
+include_original: { en: Include the original mail, zh: 附上原文 }
+no_recipient: { en: Add someone to send it to, zh: 还没有填收件人 }
+bad_address: { en: "This address is not right: %{a}", zh: "这个地址不对：%{a}" }
+no_subject: { en: "There is no subject. Press Send again to send it anyway.", zh: 还没有写主题。再按一次发送就直接发出。 }
+too_big: { en: The attachments are over 24 MB together, zh: 附件加起来超过 24 MB }
+no_text: { en: "(no text)", zh: （没有正文） }
+no_subject_short: { en: "(no subject)", zh: （没有主题） }
+bold: { en: Bold, zh: 粗体 }
+italic: { en: Italic, zh: 斜体 }
+strike: { en: Strikethrough, zh: 删除线 }
+bullets: { en: Bulleted list, zh: 项目符号 }
+numbers: { en: Numbered list, zh: 编号列表 }
+quote: { en: Quote, zh: 引用 }
+translate: { en: Put into English, zh: 译成英文 }
+translating: { en: "Translating…", zh: "正在翻译…" }
+translate_mail: { en: "Translate", zh: "翻译" }
+tab_hint: { en: Tab accepts the gray text, zh: 按 Tab 采用灰字 }
+need_ai: { en: "Connect an AI service in Settings first", zh: 先在设置里接入 AI 服务 }
+triage_title: { en: Can go to the archive, zh: 可以归档 }
+keep: { en: Keep, zh: 留着 }
+matches_rule: { en: "Your rule: %{r}", zh: "符合你的规则：%{r}" }
+morning: { en: Morning briefing, zh: 早间简报 }
+afternoon: { en: Afternoon briefing, zh: 午后简报 }
+evening: { en: Evening briefing, zh: 晚间简报 }
+rewrite: { en: Write a new one, zh: 重新写一份 }
+write_now: { en: Write one now, zh: 现在写一份 }
+writing: { en: "Reading your mail and writing…", zh: 正在读信、动笔… }
+no_briefing: { en: No briefing yet, zh: 还没有简报 }
+briefing_note: { en: "While mailo is open it writes one at 9:00 and one at 14:00.", zh: mailo 开着时，每天早上 9 点和下午 2 点各写一份。 }
+new_todo: { en: Add a to-do, zh: 添加待办 }
+done_todos: { en: Done, zh: 已完成 }
+no_todos: { en: Nothing to do, zh: 没有待办 }
+new_label: { en: New smart label, zh: 新建智能标签 }
+edit_label: { en: Edit label, zh: 编辑标签 }
+label_name: { en: Name, zh: 名称 }
+label_name_hint: { en: "For example: Study", zh: 例如：学业 }
+label_rule: { en: Which mail belongs here, zh: 哪些邮件属于它 }
+label_rule_hint: { en: "In your own words, for example: anything from my supervisor, about group meetings, papers or courses", zh: 用自己的话说，例如：导师发来的，或者和组会、论文、课程有关的邮件 }
+label_note: { en: "AI labels new mail as it arrives.", zh: "新邮件到了 AI 会自动打上。" }
+label_color: { en: Color, zh: 颜色 }
+general: { en: General, zh: 通用 }
+ai: { en: AI, zh: AI }
+rules: { en: Rules, zh: 规则 }
+ui_language: { en: Interface language, zh: 界面语言 }
+summary_language: { en: Summary language, zh: 概括语言 }
+completion: { en: Tab completion, zh: Tab 补全 }
+card_size: { en: Card size, zh: 卡片大小 }
+small: { en: Small, zh: 小 }
+medium: { en: Medium, zh: 中 }
+large: { en: Large, zh: 大 }
+bigger: { en: Bigger cards, zh: 放大卡片 }
+smaller: { en: Smaller cards, zh: 缩小卡片 }
+system: { en: Follow system, zh: 跟随系统 }
+on: { en: "On", zh: 开 }
+off: { en: "Off", zh: 关 }
+rules_note: { en: "They come before the AI's own judgment and apply to mail that arrives from now on.", zh: "规则优先于 AI 自己的判断，对之后收到的邮件生效。" }
+service: { en: Service, zh: 服务 }
+openai_like: { en: OpenAI format, zh: OpenAI 格式 }
+base_url: { en: Address, zh: 地址 }
+model: { en: Model, zh: 模型 }
+api_key: { en: API key, zh: API 密钥 }
+key_saved: { en: "Stored in the %{store}", zh: "已存在%{store}里" }
+store_macos: { en: keychain, zh: 钥匙串 }
+store_linux: { en: keyring, zh: 密钥环 }
+store_windows: { en: Credential Manager, zh: 凭据管理器 }
+open_mailo: { en: Open mailo, zh: 打开 mailo }
+quit: { en: Quit, zh: 退出 }
+ai_note: { en: "Your mail goes only to this service. The key stays in the system's %{store}.", zh: "邮件内容只会发给这个服务。密钥存在系统的%{store}里。" }
+test_save: { en: Test and save, zh: 测试并保存 }
+testing: { en: "Testing…", zh: 正在测试… }
+ai_ok: { en: Connected, zh: 已接通 }
+add_account: { en: Add account, zh: 添加账号 }
+remove_account: { en: Remove, zh: 移除 }
+remove_sure: { en: "Remove %{a} from mailo? The mail on the server stays as it is.", zh: "从 mailo 移除 %{a}？服务器上的邮件不受影响。" }
+welcome: { en: Add your mail account, zh: 添加你的邮箱 }
+other_mail: { en: Other, zh: 其他邮箱 }
+qq_mail: { en: QQ Mail, zh: QQ 邮箱 }
+netease: { en: "163, 126", zh: 163、126 邮箱 }
+see_samples: { en: Look around with sample mail, zh: 先用样例邮件看看 }
+sample_mode: { en: Sample mailbox, zh: 样例邮箱 }
+use_mine: { en: Use my own mail, zh: 换成我的邮箱 }
+address: { en: Address, zh: 邮箱地址 }
+your_name: { en: Your name, zh: 你的名字 }
+name_hint: { en: What people see when you write, zh: 对方收信时看到的名字 }
+app_password: { en: App password, zh: 应用专用密码 }
+auth_code: { en: Authorization code, zh: 授权码 }
+password: { en: Password, zh: 密码 }
+gmail_help: { en: "Not your Google password. Do the two steps below, choose this same address each time, and paste the 16 letters here.", zh: "不是 Google 登录密码。按下面两步做，每次都选这个邮箱，再把得到的 16 个字母粘贴到这里。" }
+qq_help: { en: "Not your QQ password. In QQ Mail's settings, turn on IMAP/SMTP under Account, then create an authorization code and paste it here.", zh: 不是 QQ 密码。在 QQ 邮箱网页版的设置里找到账号，开启 IMAP/SMTP 服务，生成授权码后粘贴到这里。 }
+netease_help: { en: "Not your login password. In the web settings, turn on IMAP/SMTP, then create an authorization code and paste it here.", zh: 不是登录密码。在网页版设置里开启 IMAP/SMTP 服务，生成授权码后粘贴到这里。 }
+other_help: { en: "Your provider's help pages list its IMAP and SMTP servers.", zh: IMAP 和 SMTP 服务器地址可以在邮箱服务商的帮助页找到。 }
+open_page: { en: Open that page, zh: 打开那个页面 }
+sign_in: { en: Sign in, zh: 登录 }
+signing_in: { en: "Signing in…", zh: 正在登录… }
+password_note_server: { en: "It is kept on your server, in a file only its owner may read.", zh: "密码会存在你的服务器上，放在只有本人能读的文件里。" }
+ai_note_server: { en: "Your mail goes only to this service. The key is kept on your server, in a file only its owner may read.", zh: "邮件内容只会发给这个服务。密钥存在你的服务器上，放在只有本人能读的文件里。" }
+key_saved_server: { en: "Stored on the server", zh: "已存在服务器上" }
+have_server: { en: "I have a mailo server", zh: "我有自己的 mailo 服务器" }
+password_note: { en: "Stored only in this computer's %{store}.", zh: "只存在这台电脑的%{store}里。" }
+error.login: { en: "The server refused the address or the password: %{m}", zh: "服务器拒绝了地址或密码：%{m}" }
+error.locked: { en: "macOS did not let mailo read its passwords. Open mailo again and choose Always Allow.", zh: "macOS 没让 mailo 读取密码。请重新打开 mailo，在弹窗里选“始终允许”。" }
+error.locked_ring: { en: "The keyring is locked, so mailo cannot read its passwords. Unlock it, then open mailo again.", zh: "系统的密钥环没有解锁，mailo 读不到密码。请解锁以后重新打开 mailo。" }
+error.twice: { en: "The mail of this one already has another open to-do.", zh: "这封信已经有另一条没做完的待办了。" }
+error.no_original: { en: "The original mail cannot be found any more, so it cannot go along. To answer, untick the original; to pass it on, open it again and forward it anew.", zh: "找不到原信了，没法附上它。回复的话，请取消勾选“附上原文”；转发的话，请重新打开原信再转发。" }
+error.unsure: { en: "The connection broke off at the last moment. The mail may have gone out already: look into Sent before you send it again.", zh: "最后一刻断线了，这封信可能已经发出去。重发之前，请先看一眼“已发送”。" }
+error.network: { en: "No connection: %{m}", zh: "连不上服务器：%{m}" }
+error.offline: { en: "The server cannot be reached.", zh: "连不上你的服务器。" }
+error.badlink: { en: "This is not the address of a mailo server. Paste the whole line it printed.", zh: "这不是 mailo 服务器的地址，请把服务器打印的那一整行粘贴过来" }
+error.openline: { en: "Without https only addresses in your Tailscale network are safe", zh: "不走 https 时，只有 Tailscale 里的地址才安全" }
+error.badkey: { en: "The server does not take this key", zh: "服务器不认这个密钥" }
+error.oldserver: { en: "The server runs an older mailo. Update it first.", zh: "服务器上的 mailo 比较旧，请先更新服务器" }
+error.newserver: { en: "The server runs a newer mailo. Update this one.", zh: "服务器上的 mailo 比较新，请更新这台电脑上的" }
+error.taken: { en: "This server is in use already; nothing was moved there", zh: "这台服务器已经在用了，没有搬过去" }
+error.busy: { en: "Something is still being done. Nothing was moved; try again in a moment.", zh: "还有事情没做完，没有搬。请稍等再试一次。" }
+error.gone: { en: "This draft was sent already from somewhere else. If this one is to go out too, press send once more.", zh: "这封草稿刚才已经从别处发出去了。这一封也要发的话，请再点一次发送。" }
+draft_apart: { en: "This draft was changed elsewhere too. Both versions are among the drafts.", zh: "这封草稿在别处也改过，两个版本都留在草稿里了" }
+draft_aside: { en: "The draft is kept on this computer and goes to the others as soon as the connection is back.", zh: "草稿先存在这台电脑上，连上以后会自动放回草稿箱。" }
+error.notmoved: { en: "The mail did not arrive whole. Nothing was changed; try again.", zh: "没有搬完整，两边都没有改动，请再试一次" }
+server: { en: "Server", zh: "服务器" }
+server_link: { en: "Address", zh: "服务器地址" }
+server_line: { en: "Connection", zh: "连接" }
+server_connect: { en: "Connect", zh: "连接" }
+server_wait: { en: "Connecting…", zh: "正在连接服务器…" }
+server_on: { en: "Connected", zh: "已连接" }
+server_note: { en: "mailo can run on a server of yours, so that mail is received and sorted while this computer is off. Paste the address the server printed.", zh: "mailo 可以跑在你自己的服务器上，这台电脑关着也照样收信、整理。把服务器打印的地址粘贴到这里。" }
+server_sample: { en: "Open your own mailbox first.", zh: "请先换成你自己的邮箱。" }
+server_has: { en: "Connected. There are %{n} mailboxes on this server.", zh: "能连上，这台服务器上有 %{n} 个邮箱。" }
+server_used: { en: "Connected. There is no mailbox on this server, but it holds earlier settings or drafts.", zh: "能连上。这台服务器上没有邮箱，但留着以前的设置或草稿。" }
+server_empty: { en: "Connected. This server is still empty.", zh: "能连上，这台服务器还是空的。" }
+server_empty_new: { en: "Connected. This server is still empty; you can add mailboxes afterwards.", zh: "能连上，这台服务器还是空的，连接以后可以添加邮箱。" }
+server_bring: { en: "Move my %{n} mailboxes there", zh: "把这里的 %{n} 个邮箱搬过去" }
+server_moving: { en: "Moving…", zh: "正在搬…" }
+server_fresh: { en: "Start empty", zh: "从空的开始" }
+server_use: { en: "Use this server", zh: "用这台服务器" }
+server_stays: { en: "Mail, settings and passwords go to the server. What is on this computer stays as a copy that is no longer updated.", zh: "邮件、设置和密码会存到服务器上。这台电脑上的数据原样留着，不再更新。" }
+letters_open: { en: "A mail is still being written. Close its window first; it is kept among the drafts.", zh: "还有正在写的信。请先关掉那个窗口，信会存进草稿。" }
+server_theirs: { en: "You will see the mail and settings of the server. What is on this computer is not moved there; it stays as it is and is no longer updated.", zh: "以后看到的是服务器上的邮件和设置。这台电脑上的不会搬过去，原样留着，不再更新。" }
+server_leave: { en: "Back to this computer", zh: "改回这台电脑" }
+server_leave_note: { en: "Goes back to the mail kept on this computer. The server keeps running with what it has; as long as it does, both read new mail with the AI, and both are charged for it.", zh: "改回用这台电脑上留着的数据。服务器上的不会删，会继续运行；只要它还开着，两边都会各自用 AI 处理新邮件，费用算两份。" }
+core_gone: { en: mailo's mail service stopped. Restart mailo., zh: 收发信的程序停了，请重新打开 mailo。 }
+yesterday: { en: Yesterday, zh: 昨天 }
+edit: { en: Edit, zh: 编辑 }
+view_menu: { en: View, zh: 显示 }
+window_menu: { en: Window, zh: 窗口 }
+mail_menu: { en: Message, zh: 邮件 }
+check_mail: { en: Check mail, zh: 收信 }
+pushed: { en: Instant, zh: 即时推送 }
+polled: { en: Checked every minute, zh: 每分钟查一次 }
+delay: { en: "last mail after %{s} s", zh: "上一封用了 %{s} 秒" }
+open_two_step: { en: "1. Turn on 2-Step Verification", zh: "1. 开启两步验证" }
+open_app_password: { en: "2. Create an app password", zh: "2. 生成应用专用密码" }
+gmail_unavailable: { en: "“The setting is not available”: 2-Step Verification is not on yet for that account. If it is on, the account belongs to a school or company, uses only security keys, or has Advanced Protection; Google gives those no app password.", zh: "如果提示“设置不可用”，多半是这个账号还没开两步验证。如果已经开了，那它可能是学校或公司账号、只用安全密钥验证，或开了高级保护，Google 不给这些账号应用专用密码。" }
+read_first: { en: For a new account read the newest, zh: 新账号先读最新 }
+mails: { en: messages, zh: 封 }
+apply: { en: Apply, zh: 应用 }
+read_first_note: { en: "Mail that arrives later is always read. Older mail is read only when you open it or ask for it below.", zh: "之后新到的每封都会读。更早的只在你点开时，或在下面选了补读时才读。" }
+all_boxes: { en: "All", zh: "全部" }
+pick_all: { en: "Select all", zh: "全选" }
+pick_none: { en: "Select none", zh: "全不选" }
+pick_flip: { en: "Invert", zh: "反选" }
+archive_picked: { en: "Archive %{n}", zh: "归档选中的 %{n} 封" }
+back_to: { en: "Back to %{p}", zh: "返回%{p}" }
+mail_gone: { en: "This mail is gone", zh: "这封邮件已经不在了" }
+see_original: { en: "Show original", zh: "显示原文" }
+remote_pictures: { en: "Pictures in mail", zh: "邮件里的图片" }
+always: { en: "Always load", zh: "总是加载" }
+when_asked: { en: "When I ask", zh: "点了才加载" }
+past_title: { en: "Go through mail already here", zh: "追溯过去的邮件" }
+newest: { en: "newest", zh: "最新" }
+past_total: { en: "At most %{n} messages. 0 leaves a mailbox out. Only this choice is run, nothing else.", zh: "一共最多 %{n} 封。填 0 就跳过那个邮箱。AI 只处理这里选的，不会多读。" }
+read_past: { en: "Read these", zh: "开始补读" }
+save_only: { en: "Save only", zh: "只保存" }
+save_and_run: { en: "Save and go through", zh: "保存并追溯" }
+run_on_past: { en: "Go through past mail…", zh: "追溯过去的邮件…" }
+rules_title_triage: { en: "What to archive and what to keep, one rule per line", zh: "什么可以归档、什么要留着，每行一条" }
+rules_hint_triage: { en: "Promotions can go. Never archive mail from my landlord.", zh: "促销可以归档。房东的邮件不要归档。" }
+rules_title_briefing: { en: "How the briefing is written, one rule per line", zh: "简报怎么写，每行一条" }
+rules_hint_briefing: { en: "Start with school. Leave out promotions.", zh: "先说学校的事。不要提促销。" }
+rules_title_todos: { en: "What counts as a to-do, one rule per line", zh: "什么算待办，每行一条" }
+rules_hint_todos: { en: "Discounts are never to-dos", zh: "打折一律不算待办" }
+rules_note_briefing: { en: "They apply from the next briefing. To see the effect now, rewrite the current one on its page.", zh: "从下一份简报开始生效。想马上看效果，就在简报页面点重写。" }
+custom_color: { en: "Custom color", zh: "自己调颜色" }
+hue: { en: "Hue", zh: "色相" }
+eyedropper: { en: "Pick from the screen", zh: "从屏幕上取色" }
+choose_color: { en: "Choose color…", zh: "选颜色…" }
+color_note: { en: "The name shows on every mail in the list. Press a dot to change its color.", zh: "名字会显示在列表里每封邮件的时间旁边。点圆点可以换颜色。" }
+name_and_color: { en: "Name and color…", zh: "改名字和颜色…" }
+ran_label: { en: "“%{name}”: %{hits} of %{n} messages labelled", zh: "“%{name}”：看了 %{n} 封，标了 %{hits} 封" }
+ran_triage: { en: "Went through %{n} messages, %{hits} can be archived", zh: "看了 %{n} 封，%{hits} 封可以归档" }
+ran_todos: { en: "Went through %{n} messages, %{hits} give a to-do", zh: "看了 %{n} 封，%{hits} 封有待办" }
+notify: { en: "Notify me of new mail", zh: "新邮件通知" }
+notify_denied: { en: "macOS keeps mailo's notifications off. Turn them on in System Settings, Notifications, mailo.", zh: "系统里关着 mailo 的通知。到 系统设置 → 通知 → mailo 打开。" }
+notify_unavailable: { en: "Started this way, mailo cannot show notifications. Open mailo.app instead.", zh: "用终端命令启动的 mailo 发不了系统通知。请打开 mailo.app。" }
+notify_denied_here: { en: "The system keeps mailo's notifications off. Turn them on in its settings.", zh: "系统里关着 mailo 的通知，请到系统设置里打开。" }
+notify_unavailable_here: { en: "Nothing on this computer shows notifications right now.", zh: "这台电脑现在没有显示通知的程序。" }
+new_mails: { en: "%{n} new messages", zh: "%{n} 封新邮件" }
+due: { en: "Deadline", zh: "截止时间" }
+due_time: { en: "Time", zh: "几点前" }
+set_due: { en: "Set a deadline", zh: "设截止时间" }
+no_due: { en: "No deadline", zh: "不设截止时间" }
+overdue: { en: "Overdue", zh: "已过期" }
+due_today: { en: "Due today", zh: "今天截止" }
+due_tomorrow: { en: "Due tomorrow", zh: "明天截止" }
+due_in: { en: "%{n} days left", zh: "还有 %{n} 天" }
+ok: { en: "OK", zh: "好" }
+range: { en: "Choose days", zh: "选时间范围" }
+range_today: { en: "Today", zh: "今天" }
+range_3: { en: "Last 3 days", zh: "最近三天" }
+range_7: { en: "Last 7 days", zh: "最近一周" }
+range_most: { en: "At most, of each mailbox", zh: "每个邮箱最多读" }
+range_has: { en: "%{box}: %{n} messages here from those days", zh: "%{box}，这几天本机有 %{n} 封" }
+range_write: { en: "Write a briefing", zh: "写这几天的简报" }
+back_regular: { en: "Back to the latest briefing", zh: "看回最新的简报" }
+make_todo: { en: "Make a to-do", zh: "生成待办" }
+making_todo: { en: "Making a to-do…", zh: "正在生成…" }
+todo_made: { en: "To-do added: %{t}", zh: "已加到待办：%{t}" }
+todo_there: { en: "Already a to-do: %{t}", zh: "待办里已经有了：%{t}" }
+more: { en: "More", zh: "更多" }
+picked: { en: "%{n} selected", zh: "选中 %{n} 封" }
+memory: { en: "Memory", zh: "记忆" }
+memory_on: { en: "Learn from what I do", zh: "从我的操作里学习" }
+memory_title: { en: "What it knows about your habits, one per line", zh: "它记住的习惯，每行一条，可以直接改" }
+memory_hint: { en: "Star everything from my supervisor", zh: "导师的邮件都加星标" }
+memory_note: { en: "mailo notes on this computer what you star, date, add and remove. Once a day at most, and only after enough has changed, the AI sums it up in a few sentences here. %{n} actions are noted now.", zh: "你加星标、设截止时间、添加或删掉待办时，mailo 只在本机记一行。攒够了才让 AI 归纳成下面几句，一天最多一次。现在记着 %{n} 次操作。" }
+memory_off: { en: "Nothing new is noted, and what is written here is not used.", zh: "关着时不再记新的，上面这些也不会用到。" }
+memory_forget: { en: "Forget everything", zh: "全部忘掉" }
+memory_sure: { en: "Forget it all?", zh: "确定全部忘掉？" }
+agent: { en: "Assistant", zh: "助手" }
+agent_new: { en: "New conversation", zh: "开新对话" }
+agent_hint: { en: "Ask, or say what to do", zh: "想找什么、想处理什么，直接说" }
+agent_empty: { en: "It can use everything in mailo: find and sort mail, look after to-dos, rules, labels, briefings and settings. It asks before it moves mail or changes to-dos.", zh: "mailo 里的功能它都能用：找邮件、批量整理、管待办、规则、标签、简报和设置。移动邮件、改动待办之前会先让你确认。" }
+agent_try: { en: "For example", zh: "可以这样说" }
+agent_try_1: { en: "Find the promotions and let me pick what to delete", zh: "找出促销邮件，让我挑哪些删掉" }
+agent_try_2: { en: "GitHub notices should not become to-dos", zh: "GitHub 这种提醒不该变成待办" }
+agent_try_3: { en: "Which bills do I have to pay, and by when?", zh: "最近有哪些账单要付？什么时候到期？" }
+agent_scope: { en: "%{box}, at most %{n} messages per question", zh: "%{box}，每次最多看 %{n} 封" }
+agent_boxes: { en: "%{n} mailboxes", zh: "%{n} 个邮箱" }
+agent_none: { en: "No mailbox is open to it", zh: "没有对它开放邮箱" }
+agent_thinking: { en: "Thinking…", zh: "正在想…" }
+agent_used: { en: "Looked at %{m} messages, %{k}k tokens", zh: "看了 %{m} 封邮件，用了 %{k}k token" }
+agent_long: { en: "This conversation has grown long. A new one costs less.", zh: "这段对话很长了，开新对话更省。" }
+agent_stop: { en: "Stop", zh: "停下" }
+agent_send: { en: "Send", zh: "发送" }
+agent_ask: { en: "Ask the assistant: %{q}", zh: "问助手：%{q}" }
+agent_here_picked: { en: "%{n} selected messages", zh: "选中的 %{n} 封" }
+did_find_mail: { en: "Searched", zh: 找邮件 }
+did_read_mail: { en: "Read", zh: 读邮件 }
+did_read_file: { en: "Opened the attachment", zh: 看附件 }
+did_change_mail: { en: "Changed mail", zh: 整理邮件 }
+did_list_todos: { en: "Looked at the to-dos", zh: 看待办 }
+did_change_todos: { en: "Changed to-dos", zh: 改待办 }
+did_set_rules: { en: "Changed the rules", zh: 改规则 }
+did_remember: { en: "Will remember", zh: 记住了 }
+did_change_label: { en: "Changed a label", zh: 改标签 }
+did_about_app: { en: "Looked at the settings", zh: 看设置 }
+did_change_settings: { en: "Changed settings", zh: 改了设置 }
+did_briefing: { en: "Briefing", zh: 简报 }
+did_save_draft: { en: "Saved a draft", zh: 存了草稿 }
+did_add_up: { en: "Added up", zh: 算合计 }
+did_show_in_app: { en: "Showed it in the window", zh: 在窗口里打开 }
+did_retry: { en: "The AI service did not answer, trying again", zh: AI 服务没接上，重试 }
+did_at_server: { en: "Searching the mail servers", zh: 正在搜邮箱服务器 }
+did_failed: { en: "did not work", zh: 没成功 }
+n_mails: { en: "%{n} messages", zh: "%{n} 封" }
+n_items: { en: "%{n} items", zh: "%{n} 条" }
+set_interface_language: { en: interface language, zh: 界面语言 }
+set_summary_language: { en: summary language, zh: 概括语言 }
+set_card_size: { en: card size, zh: 卡片大小 }
+set_notifications: { en: notifications, zh: 通知 }
+set_load_pictures: { en: pictures in mail, zh: 邮件里的图片 }
+set_completion: { en: Tab completion, zh: Tab 补全 }
+set_read_first: { en: mail read at first, zh: 新账号先读多少 }
+set_names: { en: mailbox name, zh: 邮箱名字 }
+set_mailbox_color: { en: mailbox color, zh: 邮箱颜色 }
+set_page_mailbox: { en: mailbox shown on the page, zh: 页面显示的邮箱 }
+yes_archive: { en: "Archive %{n}", zh: "归档 %{n} 封" }
+yes_trash: { en: "Delete %{n}", zh: "删除 %{n} 封" }
+yes_inbox: { en: "Move %{n} to the inbox", zh: "移回收件箱 %{n} 封" }
+yes_spam: { en: "Mark %{n} as junk", zh: "%{n} 封标为垃圾邮件" }
+yes_read: { en: "Mark %{n} as read", zh: "%{n} 封标为已读" }
+yes_unread: { en: "Mark %{n} as unread", zh: "%{n} 封标为未读" }
+yes_star: { en: "Star %{n}", zh: "%{n} 封加星标" }
+yes_unstar: { en: "Unstar %{n}", zh: "%{n} 封取消星标" }
+yes_label: { en: "Label %{n}", zh: "给 %{n} 封打标签" }
+yes_unlabel: { en: "Unlabel %{n}", zh: "去掉 %{n} 封的标签" }
+yes_todos: { en: "Change %{n}", zh: "改这 %{n} 条" }
+yes_rules: { en: "Use these rules", zh: "用这些规则" }
+yes_label_rule: { en: "Save the label", zh: "保存标签" }
+yes_unlabel_all: { en: "Remove the label", zh: "删除标签" }
+no_thanks: { en: "No", zh: "不用" }
+was_archive: { en: "Archived %{n}", zh: "已归档 %{n} 封" }
+was_trash: { en: "Moved %{n} to Trash", zh: "%{n} 封已移到废纸篓" }
+was_done: { en: "Done", zh: "已完成" }
+was_rules: { en: "Rules updated", zh: "规则已更新" }
+was_declined: { en: "Left as it was", zh: "没有改动" }
+was_passed: { en: "Skipped", zh: "已跳过" }
+was_undone: { en: "Undone", zh: "已撤销" }
+was_undone_but: { en: "Undone, except %{n} you have changed since", zh: "已撤销，有 %{n} 项你后来改过，没有动" }
+was_lost: { en: "the mail server refused %{n}", zh: "%{n} 封邮箱服务器没有同意，已恢复原样" }
+wrong_busy: { en: "The AI service cannot be reached or is overloaded. Try again in a moment.", zh: "AI 服务连不上或太忙，过一会儿再试。" }
+wrong_long: { en: "This is too much for the model at once. Ask about fewer messages, or start a new conversation.", zh: "内容太多，模型一次装不下。少看几封，或者开新对话。" }
+wrong_empty: { en: "The model gave no answer. Ask again in other words.", zh: "模型没有给出回答，换个说法再问一次。" }
+wrong_steps: { en: "This took too many steps. Try a smaller question.", zh: "步骤太多，没做完。把问题拆小一点再问。" }
+wrong_cut: { en: "The answer was too long and broke off. Ask for something shorter.", zh: "回答太长，中途断了。让它答短一点。" }
+wrong_filtered: { en: "The AI service declined to answer this.", zh: "AI 服务拒绝回答这个问题。" }
+wrong_silent: { en: "The AI service said nothing for two minutes. Try again.", zh: "AI 服务两分钟没有回应，再试一次。" }
+show_all: { en: "Show all %{n}", zh: "全部 %{n} 条" }
+show_less: { en: "Show fewer", zh: "收起" }
+todo_remove: { en: "Remove", zh: "删掉" }
+todo_done: { en: "Tick off", zh: "勾掉" }
+todo_reopen: { en: "Open again", zh: "重新打开" }
+todo_due: { en: "Due %{d}", zh: "截止改成 %{d}" }
+todo_text: { en: "Becomes: %{t}", zh: "改成：%{t}" }
+todo_new: { en: "New", zh: "新增" }
+agent_scope_title: { en: "How many messages it may read per question", zh: "每次提问最多让它看多少封" }
+no_ideas: { en: "Nothing to suggest", zh: "现在没有建议" }
+ideas_note: { en: "Mail that waits for your answer, mail nobody answered, ideas, and mail that can be archived show up here.", zh: "等你回复的信、别人还没回你的信、一些点子，还有可以归档的邮件，会出现在这里。" }
+part_reply: { en: "Waiting for your answer", zh: "等你回复" }
+part_chase: { en: "No answer yet", zh: "对方还没回" }
+part_ideas: { en: "Ideas", zh: "点子" }
+idea_reply: { en: "%{who} is waiting: %{t}", zh: "%{who}在等你回复：%{t}" }
+idea_chase: { en: "%{who} has not answered “%{t}”", zh: "%{who}还没回你的《%{t}》" }
+draft_reply: { en: "Draft an answer", zh: "起草回复" }
+draft_chase: { en: "Write again", zh: "再问一句" }
+draft_it: { en: "Draft it", zh: "起草" }
+chase_wish: { en: "Ask politely, in two or three sentences, whether they had time for my last mail, and say again in one line what I need from them.", zh: "礼貌地用两三句话问一下上一封信有没有空看，并用一行重说我需要对方做什么。" }
+no_reply: { en: "No need", zh: "不用回" }
+add_part: { en: "Add this part", zh: "加上这一栏" }
+add_that_label: { en: "Make the label", zh: "建这个标签" }
+ideas_past: { en: "Mail it may leaf through for ideas, once a day", zh: "为了出点子，每天最多翻看这些信一次" }
+ideas_past_note: { en: "It looks at senders, subjects and summaries, or the first line where there is no summary. 0 everywhere turns ideas off.", zh: "只看发件人、标题和概括（没有概括的看开头一行）。全部填 0 就不再出点子。" }
+ideas_now: { en: "Save and think now", zh: "保存并现在想一想" }
+moved_to: { en: "Moved %{n} to %{f}", zh: "已把 %{n} 封移到「%{f}」" }
+move_to: { en: "Move to folder", zh: "移到文件夹" }
+yes_move: { en: "Move %{n} to %{f}", zh: "把 %{n} 封移到「%{f}」" }
+folders: { en: "Folders", zh: "文件夹" }
+reaching: { en: "Getting older mail…", zh: "正在取更早的邮件…" }
+labelled: { en: "Put %{n} into “%{l}”", zh: "已把 %{n} 封放进「%{l}」" }
+unlabelled: { en: "Took %{n} out of “%{l}”", zh: "已把 %{n} 封移出「%{l}」" }
+into: { en: "Put into “%{l}”", zh: "放进「%{l}」" }
+out_of: { en: "Take out of “%{l}”", zh: "移出「%{l}」" }
+pin_label: { en: "Show on top of the inbox", zh: "固定到收件箱顶部" }
+unpin_label: { en: "Take off the top of the inbox", zh: "从收件箱顶部取下" }
+label_pinned: { en: "On top of the inbox", zh: "固定在收件箱顶部" }
+label_learns: { en: "Learn from what I sort", zh: "从我的增减里学习" }
+label_learns_note: { en: "Drag mail onto the label, or take it out with a right click: the AI goes by these examples for new mail.", zh: "把邮件拖到标签上，或者右键移出，AI 会照着这些例子判断新邮件。" }
+signature: { en: "Signature", zh: "签名" }
+signatures: { en: "Signatures", zh: "签名" }
+add_signature: { en: "Add signature", zh: "加签名" }
+new_signature: { en: "New", zh: "新建" }
+manage_signatures: { en: "Edit signatures…", zh: "编辑签名…" }
+signature_menu: { en: "Signature…", zh: "签名…" }
+signature_name: { en: "Name in this list", zh: "给它起个名字" }
+signature_kept: { en: "Changes are kept as you make them.", zh: "改动会自动保存。" }
+signature_first: { en: "Write one yourself with New, or let the AI design a few.", zh: "点「新建」自己写，或者让 AI 设计几款。" }
+signature_ai: { en: "Design with AI", zh: "AI 设计" }
+signature_wish_hint: { en: "Who you are and what should stand there. May stay empty", zh: "说说你是谁、想放什么，不写也行，我会问你" }
+signature_change_hint: { en: "What to change, such as: more formal, school first", zh: "想怎么改？比如：更正式一点，学校放前面" }
+design: { en: "Design", zh: "设计" }
+designing: { en: "Designing…", zh: "正在设计…" }
+show_designs: { en: "Show me some", zh: "出几款看看" }
+more_designs: { en: "Others", zh: "换一批" }
+use_design: { en: "Use this", zh: "用这款" }
+skip_any: { en: "Leave out whatever you like.", zh: "不想答的可以空着。" }
+set_up_ai: { en: "Connect an AI", zh: "连接 AI" }
+own_words: { en: "In your own words", zh: "自己填" }
+signature_use: { en: "Put under every mail from", zh: "写信时自动放在这些邮箱的邮件下面" }
+signature_hint: { en: "Your name, then what else should stand there", zh: "第一行写名字，下面写其他内容" }
+signature_empty: { en: "Nothing in it yet", zh: "还没有内容" }
+signature_look: { en: "Look", zh: "样式" }
+look_plain: { en: "Plain", zh: "朴素" }
+look_line: { en: "Line", zh: "细线" }
+look_bar: { en: "Bar", zh: "色条" }
+look_formal: { en: "Formal", zh: "正式" }
+look_mono: { en: "Characters", zh: "字符" }
+preview: { en: "Preview", zh: "预览" }
+no_signature: { en: "No signature", zh: "不用签名" }
+leave_out: { en: "Leave it out of this mail", zh: "这封不带签名" }
+ai_draft: { en: "Draft with AI", zh: "AI 起草" }
+wish_new: { en: "What should it say? A few words will do", zh: "想说什么？几个字就行" }
+wish_reply: { en: "How to answer? Left empty, it answers what was asked", zh: "怎么回？空着就按来信问的回" }
+wish_change: { en: "What should be different?", zh: "哪里要改？" }
+write_draft: { en: "Write", zh: "起草" }
+rewrite_draft: { en: "Change", zh: "改" }
+drafting: { en: "Writing…", zh: "正在写…" }
+shorter: { en: "Shorter", zh: "更短" }
+warmer: { en: "Friendlier", zh: "更亲切" }
+formal: { en: "More formal", zh: "更正式" }
+how_shorter: { en: "Make it shorter: keep only what the reader needs to act.", zh: "改短：只留对方需要知道和要做的。" }
+how_warmer: { en: "Make the tone friendlier, without adding sentences.", zh: "语气亲切一点，不要加句子。" }
+how_formal: { en: "Make the tone more formal, without adding sentences.", zh: "语气正式一点，不要加句子。" }
+draft_waits: { en: "The mail was changed meanwhile. The draft is ready.", zh: "你刚才又改过这封信，草稿先放在这里。" }
+use_draft: { en: "Use the draft", zh: "换成草稿" }
+keep_mine: { en: "Keep mine", zh: "留我的" }
+gap_left: { en: "Still to be filled in: %{g}. Press Send again to send it anyway.", zh: "还有没填的地方：%{g}。再按一次发送就直接发出。" }
+agent_noticed: { en: "Noticed", zh: "我注意到" }
+did_tick_boxes: { en: "Ticked boxes", zh: 改勾选 }

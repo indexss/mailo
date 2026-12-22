@@ -1,0 +1,304 @@
+import { expect, test } from "bun:test";
+import { seedDemo } from "../demo";
+import { Engine } from "../engine";
+import { memory } from "../secrets";
+import { Store } from "../store";
+import { check, TOOLS } from "../tools";
+import type { TalkItem } from "../types";
+import { ca, type FakeMail } from "./fake";
+import { chase, letter, office, running, sound, until } from "./office";
+
+test("the tools' own descriptions are sound", () => {
+  expect(new Set(TOOLS.map((t) => t.name)).size).toBe(TOOLS.length);
+  for (const t of TOOLS) for (const r of t.input_schema.required ?? []) expect(Object.keys(t.input_schema.properties!)).toContain(r);
+  const find = TOOLS.find((t) => t.name === "find_mail")!.input_schema;
+  expect(check(find, { words: ["a"], unread: true })).toBeNull();
+  expect(check(find, { word: "a" })).toContain('no "word"');
+  expect(check(find, { unread: "yes" })).toContain("boolean");
+  expect(check(find, { show: "all" })).toContain("one of");
+});
+
+for (const kind of ["anthropic", "openai"] as const) test(`finds, proposes, waits for the yes, and can take it back: ${kind}`, async () => {
+  const { engine, say, plan, rest, bodies, server, events, id } = await office(kind, chase, [
+    () => ({ text: "我找一下。", calls: [["find_mail", { from: "chase", newest: 30 }]] }),
+    (r) => { expect(r[0].content).toContain("S1: 5 mails fit"); expect(r[0].content).not.toContain("Dinner"); return { calls: [["change_mail", { do: "trash", title: "Chase", set: "S1", notes: [{ mail: 1, note: "第一份", pick: false }] }]] }; },
+    (r) => ({ text: r[0].content.includes("confirmed 2 of 5") ? "删了 2 封。" : `? ${r[0].content}` }),
+  ]);
+  await say("最近 Chase 的邮件给我看看，哪些可以删");
+  const p = plan();
+  expect(p).toMatchObject({ state: "waiting", plan: { do: "trash" } });
+  expect(p.plan.items).toHaveLength(5);
+  expect(engine.list({ view: "trash", limit: 9 }).total).toBe(0);
+  const some = [id("Statement 1"), id("Statement 2")];
+  const kept = () => some.map((i) => (engine.store.mail(i) as any).kept);
+  expect(kept()).toEqual([0, 0]);
+  engine.act({ ids: [some[1]], action: "keep" });
+  engine.decide({ item: p.id, ids: [...some, id("Dinner")] });
+  await rest();
+  expect(engine.talk().items.filter((i) => i.kind === "agent").map((i) => i.kind === "agent" && i.text)).toEqual(["我找一下。", "删了 2 封。"]);
+  expect(engine.list({ view: "trash", limit: 9 }).total).toBe(2);
+  await until(() => server.boxes.get("Deleted Messages")!.mails.length === 2);
+  // Answering twice does nothing more.
+  engine.decide({ item: p.id, ids: [id("Statement 3")] });
+  expect(engine.list({ view: "trash", limit: 9 }).total).toBe(2);
+  engine.undo({ item: p.id });
+  await until(() => server.boxes.get("INBOX")!.mails.length === 6);
+  expect(engine.list({ view: "inbox", limit: 9 }).total).toBe(6);
+  expect(plan()).toMatchObject({ undone: true, undo: false });
+  // All as before: one still waits on the tidy page, the other stays kept.
+  expect(kept()).toEqual([0, 1]);
+  // The words came in while they were written.
+  expect(events.filter((e) => e.event === "talk" && e.items.some((i) => i.kind === "agent" && i.text.length < 5)).length).toBeGreaterThan(0);
+  expect(engine.talk().items.findLast((i) => i.kind === "used")).toMatchObject({ mails: 5 });
+  if (kind === "anthropic") {
+    sound(bodies.at(-1).messages);
+    expect(bodies[0].tool_choice).toBeUndefined();
+    // What was sent once is never changed later.
+    bodies.slice(1).forEach((b, i) => { expect(b.messages.slice(0, bodies[i].messages.length)).toEqual(bodies[i].messages); expect(b.system).toBe(bodies[i].system); expect(b.tools).toEqual(bodies[i].tools); });
+  }
+});
+
+test("looks at no more mail than the person allows, and not into a closed mailbox", async () => {
+  const seen: string[] = [];
+  const { say } = await office("anthropic", chase, [
+    () => ({ calls: [["find_mail", { from: "chase" }], ["read_mail", { set: "S1" }], ["read_mail", { mails: [6] }]] }),
+    (r) => { seen.push(...r.map((x) => x.content)); return { text: "ok" }; },
+    () => ({ calls: [["find_mail", { from: "chase" }], ["read_mail", { mails: [1] }], ["change_mail", { do: "trash", title: "x", mails: [1] }]] }),
+    (r) => { expect(r.every((x) => x.error)).toBe(true); expect(r[0].content).toContain("no mailbox"); return { text: "ok" }; },
+  ]);
+  await say("chase", 2);
+  expect(seen[0]).toContain("5 mails fit");
+  expect(seen[0].match(/^#\d/gm)).toHaveLength(2);
+  expect(seen[0]).toContain("3 more are not shown");
+  expect(seen[1].match(/<mail>/g)).toHaveLength(2);
+  expect(seen[2]).not.toContain("Body");
+  await say("chase", 0);
+});
+
+const many = (m: FakeMail) => { m.add("INBOX", letter(900, { subject: "Miete", body: "房租账单 850 EUR" })); m.add("INBOX", letter(901, { subject: "房租提醒" })); for (let i = 1; i <= 230; i++) m.add("INBOX", letter(i)); };
+for (const search of ["good", "refuses", "blind"] as const) test(`finds old mail on the server, one that searches ${search === "good" ? "well" : search}`, async () => {
+  const got: string[] = [];
+  const { server, say, store, asked } = await office("anthropic", many, [
+    () => ({ calls: [["find_mail", { words: ["房租", "rent\"s"], show: "lines" }]] }),
+    (r) => { got.push(r[0].content); return { text: "ok" }; },
+  ]);
+  server.search = search;
+  expect(store.find({ words: ["房租"] })).toHaveLength(0);
+  const read = asked.length;
+  await say("房租");
+  expect(got[0]).toContain("房租提醒");
+  // Letterheads alone do not show what is inside.
+  expect(got[0].includes("Miete")).toBe(search === "good");
+  // Old mail that a search brings in is not handed to the AI by itself, nor announced.
+  await Bun.sleep(50);
+  expect(asked.length).toBe(read);
+});
+
+test("finds by meaning, and reads a whole conversation", async () => {
+  const { say } = await office("anthropic", (m) => { m.add("INBOX", letter(1, { subject: "Heizung", body: "kaputt" })); m.add("INBOX", letter(2, { subject: "Re: Heizung", refs: "<1@example.org>", body: "Techniker" })); m.add("INBOX", letter(3, { subject: "Sale" })); }, [
+    () => ({ calls: [["find_mail", { meaning: "暖气坏了" }]] }),
+    (r) => { expect(r[0].content).toContain("S1: 1 mails fit"); return { calls: [["read_mail", { set: "S1", conversation: true }], ["add_up", { items: [{ amount: "0.10", currency: "eur" }, { amount: "1,200.20", currency: "EUR" }, { amount: "-5", currency: "USD" }] }]] }; },
+    (r) => { expect(r[0].content.indexOf("kaputt")).toBeLessThan(r[0].content.indexOf("Techniker")); expect(r[1].content).toContain("1200.30 EUR, -5.00 USD"); return { text: "ok" }; },
+  ], (q) => (q.system.includes("by meaning") ? { ids: [...JSON.parse(q.user).filter((m: any) => m.subject === "Heizung").map((m: any) => m.id), 777] } : null));
+  const items = await say("暖气");
+  expect(items.filter((i) => i.kind === "wrong")).toEqual([]);
+});
+
+test("a stated preference changes the rules at once, and can be taken back", async () => {
+  const { engine, store, say, plan, rest, bodies } = await office("anthropic", (m) => m.add("INBOX", letter(1, { subject: "todo login" })), [
+    () => ({ calls: [["about_app", {}], ["list_todos", {}]] }),
+    () => ({ calls: [["set_rules", { page: "todos", title: "登录提醒", rules: ["登录提醒不算待办"] }], ["change_todos", { title: "拿掉", change: [{ todo: 1, remove: true }] }], ["remember", { add: ["回答短一点"] }]] }),
+    (r) => { expect(r[0].content).toContain("saved"); expect(r[0].content).toContain("#1 | 处理 todo login | from Person 1"); expect(r[0].content).toContain("change_todos"); return { text: "以后不会了。" }; },
+    () => ({ calls: [["set_rules", { page: "briefing", title: "建议", rules: ["先写学校"], propose: true }]] }),
+  ]);
+  engine.setRules({ desk: "todos", rules: ["旧规则"] });
+  await say("这种待办不该生成");
+  // The rules hold already, while the to-do still waits for the yes.
+  expect(store.rules.todos).toEqual(["登录提醒不算待办"]);
+  const done = engine.talk().items.find((i) => i.kind === "plan" && i.plan.do === "rules") as TalkItem & { kind: "plan" };
+  expect(done).toMatchObject({ state: "done", undo: true, plan: { lines: [{ mark: "-", text: "旧规则" }, { mark: "+", text: "登录提醒不算待办" }] } });
+  expect(engine.todos()).toHaveLength(1);
+  engine.decide({ item: plan().id, ids: [1] });
+  await rest();
+  expect(engine.todos()).toHaveLength(0);
+  expect(store.memory.notes).toEqual(["回答短一点"]);
+  engine.undo({ item: done.id });
+  expect(store.rules.todos).toEqual(["旧规则"]);
+  await say("简报该加什么规则？");
+  expect(store.rules.briefing).toEqual([]);
+  expect(plan().state).toBe("waiting");
+  expect(JSON.stringify(bodies.at(-1).messages.at(-1))).toContain("回答短一点");
+  engine.decide({ item: plan().id, ids: null });
+  await rest();
+  expect(store.rules.briefing).toEqual([]);
+  expect(plan().state).toBe("declined");
+});
+
+test("can be stopped or left with an open question, and goes on soundly", async () => {
+  const { engine, say, plan, bodies, rest } = await office("anthropic", chase, [
+    () => new Response(new ReadableStream({ async start() { await Bun.sleep(1e6); } }), { headers: { "content-type": "text/event-stream" } }),
+    () => ({ calls: [["change_mail", { do: "archive", title: "a", mails: [1, 2] }]] }),
+    (r) => { expect(r[0].error).toBe(true); expect(r[0].content).toContain("something else"); return { text: "好的" }; },
+    () => Response.json({ error: { message: "no such model" } }, { status: 404 }),
+    () => ({ text: "又好了" }),
+  ]);
+  engine.say({ text: "一", past: { "me@x.org": 5 }, look: {} });
+  expect(() => engine.say({ text: "二", past: {}, look: {} })).toThrow();
+  await until(() => bodies.length === 1);
+  engine.stopTalk();
+  expect(engine.talk().busy).toBe(false);
+  await say("归档");
+  expect(plan().state).toBe("waiting");
+  await say("算了，别的事");
+  expect(plan().state).toBe("passed");
+  engine.decide({ item: plan().id, ids: [1] });
+  await rest();
+  expect(engine.list({ view: "archive", limit: 5 }).total).toBe(0);
+  await say("三");
+  expect(engine.talk().items.at(-1)).toMatchObject({ kind: "wrong" });
+  await say("四");
+  expect(engine.talk().items.findLast((i) => i.kind === "agent")).toMatchObject({ text: "又好了" });
+  bodies.forEach((b) => sound(b.messages));
+  engine.newTalk();
+  expect(engine.talk()).toEqual({ items: [], busy: false });
+});
+
+test("a plan outlives a restart, and a long pause does not cost the whole conversation again", async () => {
+  const o = await office("anthropic", chase, [
+    () => ({ calls: [["change_mail", { do: "archive", title: "a", mails: [1, 2] }]] }),
+    (r) => ({ text: r[0].content }),
+    () => ({ text: "新的" }),
+  ]);
+  await o.say("归档");
+  const again = new Engine(o.store, memory(), () => {}, { ca });
+  expect(again.talk().items.at(-2)).toMatchObject({ kind: "plan", state: "waiting" });
+  o.engine.decide({ item: o.plan().id, ids: [1, 2] });
+  await o.rest();
+  const t = (o.engine as any).agent.t;
+  t.size = 50_000;
+  t.at = Date.now() - 3_600_000;
+  await o.say("还有呢");
+  expect(o.bodies.at(-1).messages).toHaveLength(1);
+  expect(JSON.stringify(o.bodies.at(-1).messages)).toContain("record");
+});
+
+test("settings, labels and drafts: done at once, undone at once, nothing sent", async () => {
+  const { engine, store, say, server, events } = await office("openai", chase, [
+    () => ({ calls: [["change_settings", { card_size: "large", summary_language: "en", mailbox: "me@x.org", mailbox_color: "#112233" }], ["save_draft", { reply_to: 6, text: "好 <b>\n周六见" }], ["change_mail", { do: "star", title: "s", from: "x" }], ["send_mail", {}], ["show_in_app", { page: "todos" }]] }),
+    (r) => { expect(r.map((x) => x.error)).toEqual([false, false, true, true, false]); return { text: "ok" }; },
+  ]);
+  await say("改一下");
+  expect(store.language).toBe("en");
+  expect(events.filter((e) => e.event === "look")).toEqual([{ event: "look", look: { card_size: "large" } }]);
+  expect(events.some((e) => e.event === "show" && e.page === "todos")).toBe(true);
+  const [d] = engine.drafts();
+  expect(d).toMatchObject({ subject: "Re: Dinner", to: [{ email: "p9@example.org" }], quote: true });
+  expect(d.html).toContain("&lt;b&gt;");
+  expect(server.sent).toEqual([]);
+  for (const i of engine.talk().items) if (i.kind === "did" && i.undo) engine.undo({ item: i.id });
+  expect(store.language).toBe("zh");
+  expect(engine.drafts()).toEqual([]);
+  expect((await engine.state()).accounts[0].color).not.toBe("#112233");
+  expect(events.filter((e) => e.event === "look").at(-1)).toEqual({ event: "look", look: { card_size: "medium" } });
+});
+
+test("learns from what the person does without asking the AI each time", async () => {
+  const learned: any[] = [];
+  const { engine, store, asked, server, id } = await office("anthropic", (m) => { for (let i = 1; i <= 6; i++) m.add("INBOX", letter(i, { from: "Helen <helen@uni.example>", subject: `todo ${i}` })); m.add("INBOX", letter(7, { subject: "Other" })); }, [], (q) => {
+    if (q.system.includes("short memory")) { learned.push(JSON.parse(q.user)); return { notes: ["Helen 的邮件会加星标", "扔掉过的"] }; }
+    if (q.system.includes("attentive colleague")) return { title: "t", blocks: [{ title: "小标题", text: "x", items: [] }] };
+    if (q.system.includes("wants a to-do")) return { todo: "回复一下", due: "2026-12-30" };
+    const m = JSON.parse(q.user);
+    return { subject: m.subject, gist: "g", points: ["p"], todo: /todo/.test(m.subject) ? m.subject : null, due: null, archive: false, recall: "r", rule: null, labels: [], star: /again/.test(m.subject) };
+  });
+  const n = asked.length;
+  const ids = [1, 2, 3, 4].map((i) => id(`todo ${i}`));
+  engine.act({ ids, action: "star" });
+  engine.act({ ids: [ids[3]], action: "unstar" });
+  engine.removeTodo({ id: engine.todos().find((t) => t.text === "todo 5")!.id });
+  engine.setTodo({ id: engine.todos().find((t) => t.text === "todo 6")!.id, due: "2027-01-01" });
+  await engine.makeTodo({ id: id("Other") });
+  expect(engine.todos().find((t) => t.text === "回复一下")).toMatchObject({ due: "2026-12-30", mail: id("Other") });
+  expect(await engine.makeTodo({ id: id("Other") })).toMatchObject({ old: true });
+  expect(await engine.makeTodo({ id: id("todo 5") })).toMatchObject({ old: false, text: "todo 5" });
+  expect(store.db.query("SELECT what FROM habits ORDER BY id").all().map((h: any) => h.what)).toEqual(["star", "star", "star", "due", "todo"]);
+  // Only making a to-do asked the AI, and only once.
+  expect(asked.length).toBe(n + 1);
+
+  store.set("forgotten", ["扔掉过的"]);
+  const day = (h: number) => { const d = new Date(); d.setHours(h, 5, 0, 0); return d; };
+  await engine.tick(day(9));
+  expect(learned).toHaveLength(1);
+  expect(store.memory.notes).toEqual(["Helen 的邮件会加星标"]);
+  store.db.exec("DELETE FROM briefings");
+  await engine.tick(day(14));
+  expect(learned).toHaveLength(1);
+
+  // The next mail of hers is read with what is known; a stranger's without her history.
+  server.add("INBOX", letter(20, { from: "Helen <helen@uni.example>", subject: "again" }));
+  server.add("INBOX", letter(21, { from: "S <s@elsewhere.example>", subject: "stranger" }));
+  await until(() => ["again", "stranger"].every((s) => store.find({ words: [s] })[0]?.digest));
+  const q = (s: string) => asked.find((x) => x.user.includes(`"subject":"${s}"`));
+  expect(q("again").system).toContain("Helen 的邮件会加星标");
+  expect(JSON.parse(q("again").user).earlier.length).toBeLessThanOrEqual(6);
+  expect(JSON.parse(q("stranger").user).earlier).toBeUndefined();
+  expect(store.mail(id("again"))!.starred).toBe(1);
+  engine.act({ ids: [id("again")], action: "unstar" });
+  expect(store.habits("helen@uni.example")[0].what).toBe("unstar");
+  // What the person wrote stays, whatever is learned; switched off, nothing is noted or used.
+  engine.setMemory({ notes: ["我自己写的"] });
+  store.note(["新学的", "Helen 的邮件会加星标"], false);
+  expect(store.memory.notes).toEqual(["我自己写的", "新学的"]);
+  engine.setMemory({ on: false });
+  const seen = store.memory.seen;
+  engine.act({ ids: [id("Other")], action: "star" });
+  expect(store.memory.seen).toBe(seen);
+  expect(store.habits("helen@uni.example")).toEqual([]);
+  engine.setMemory({ forget: true });
+  expect(store.memory).toMatchObject({ notes: [], seen: 0 });
+});
+
+test("a briefing about chosen days, beside the two that come by themselves", async () => {
+  const letters: any[] = [];
+  const { engine } = await office("anthropic", (m) => { for (let i = 1; i <= 30; i++) m.add("INBOX", letter(i)); }, [], (q) => (q.system.includes("attentive colleague") ? (letters.push(q), { title: "t", blocks: [{ title: "[[1|房租]]要答复", text: `[[${JSON.parse(q.user).mails[0].id}|x]] ${letters.length}`, items: [] }] }) : null));
+  const day = (h: number) => { const d = new Date(); d.setHours(h, 5, 0, 0); return d; };
+  await engine.tick(day(9));
+  expect(engine.briefing()[0].blocks[0].title).toBe("房租要答复");
+  const since = Date.parse("2026-12-06T00:00:00"), until = Date.parse("2026-12-08T00:00:00");
+  expect(engine.countBetween({ since, until }).total).toBe(30);
+  const [b] = await engine.makeBriefing({ since, until, limit: 10 });
+  expect(b).toMatchObject({ slot: "range", since, until });
+  expect(JSON.parse(letters.at(-1).user).mails).toHaveLength(10);
+  expect(letters.at(-1).system).toContain("Sun Dec 06 2026 to Mon Dec 07 2026");
+  expect(Object.values(b.faces)[0].initials).toBeTruthy();
+  expect(engine.briefing()[0].slot).toBe("range");
+  // Put away, the one that comes by itself shows again.
+  expect(engine.briefing({ after: b.created })[0].slot).not.toBe("range");
+  expect(await engine.makeBriefing({ since: Date.parse("2020-01-01"), until: Date.parse("2020-01-02") }).then(() => 0, (e) => e.message)).toBeDefined();
+  // The same one twice is asked for once; another one is written after it.
+  const n = letters.length;
+  await Promise.all([engine.makeBriefing({ since, until }), engine.makeBriefing({ since, until }), engine.makeBriefing({})]);
+  expect(letters.length).toBe(n + 2);
+});
+
+test("the sample mailbox plays its set pieces with the real tools", async () => {
+  const store = new Store(":memory:");
+  seedDemo(store);
+  const engine = new Engine(store, memory(), () => {});
+  running.push({ engine });
+  const past = Object.fromEntries(store.accounts().map((a) => [a.email, 50]));
+  const say = async (text: string) => { engine.say({ text, past, look: {} }); await until(() => !engine.talk().busy); return engine.talk().items; };
+  let items = await say("找出促销邮件");
+  const p = items.findLast((i) => i.kind === "plan") as TalkItem & { kind: "plan" };
+  expect(p.plan.items.map((i) => i.picked)).toEqual([true, true, false]);
+  engine.decide({ item: p.id, ids: p.plan.items.filter((i) => i.picked).map((i) => i.id) });
+  await until(() => !engine.talk().busy);
+  expect(engine.list({ view: "trash", limit: 5 }).total).toBe(2);
+  items = await say("GitHub 这种不该变成待办");
+  expect(items.findLast((i) => i.kind === "plan" && i.plan.do === "rules")).toMatchObject({ state: "done", undo: true });
+  expect(items.findLast((i) => i.kind === "plan")).toMatchObject({ state: "waiting", plan: { do: "todos", items: [{ from: "GitHub", todo: { remove: true } }] } });
+  items = await say("有哪些账单要付？");
+  expect(items.findLast((i) => i.kind === "agent")).toMatchObject({ text: expect.stringMatching(/\[\[[1-9]\d*\|PayPal\]\]/) });
+  items = await say("你好");
+  expect(items.filter((i) => i.kind === "wrong" || (i.kind === "did" && i.state === "failed"))).toEqual([]);
+});

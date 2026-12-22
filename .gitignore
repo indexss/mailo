@@ -1,0 +1,5 @@
+.nsh/
+bin/
+logs/
+out/
+.DS_Store

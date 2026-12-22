@@ -1,0 +1,26 @@
+// Invented mail. The people do not exist; company domains are real so their logos can be tested.
+type Text = [subject: string, gist: string];
+export type Mail = { name: string; email: string; authenticated?: boolean; account: string; time: string; zh: Text; en: Text; original: string; body: string[]; html?: string };
+const m = (name: string, email: string, account: string, time: string, zh: Text, en: Text, original: string, ...body: string[]): Mail => ({ name, email, account, time, zh, en, original, body });
+
+const promo = `<div style="max-width:560px;margin:0 auto;font-family:Helvetica,Arial,sans-serif">
+<div style="background:#12343b;color:#fff;padding:36px 28px;text-align:center"><div style="font-size:13px;letter-spacing:.08em">THIS WEEKEND ONLY</div><div style="font-size:44px;font-weight:bold;margin:8px 0">30% off</div><div>all whey, every flavour</div></div>
+<table width="100%" cellpadding="12" style="border-collapse:collapse;font-size:14px;color:#222"><tr style="border-bottom:1px solid #ddd"><td>Impact Whey, 1 kg</td><td align="right"><s style="color:#888">$29.99</s> <b>$20.99</b></td></tr><tr style="border-bottom:1px solid #ddd"><td>Clear Whey, 500 g</td><td align="right"><s style="color:#888">$24.99</s> <b>$17.49</b></td></tr></table>
+<p style="font-size:12px;color:#777;padding:0 12px">Offer ends Sunday at midnight.</p>
+<img src="https://tracker.invalid/open.gif" width="1" height="1"><script>document.body.textContent = "scripts ran"</script></div>`;
+const parcel = `<div style="max-width:560px;margin:0 auto;font-family:Helvetica,Arial,sans-serif;color:#222"><div style="background:#ffcc00;color:#d40511;padding:18px 24px;font-size:22px;font-weight:bold">Ihre Sendung kommt morgen</div><div style="padding:20px 24px;font-size:15px;line-height:1.5"><p>Ihre Sendung wird morgen zwischen <b>14 und 17 Uhr</b> zugestellt.</p></div></div>`;
+
+export const mails: Mail[] = [
+  m("Martin Weber", "martin.weber@weber-homes.example", "Gmail", "10:24", ["续租确认，周五前回复", "明年租金涨 3%。不续租需提前两个月通知。"], ["Confirm lease renewal by Friday", "Rent rises 3% next year. Moving out needs two months' notice."], "Verlängerung Ihres Mietvertrags", "Guten Tag,", "Ihr Mietvertrag läuft Ende März aus. Bitte teilen Sie mir bis Freitag mit, ob Sie verlängern möchten.", "Die Miete steigt um 3 %. Bei Auszug gilt eine Frist von zwei Monaten.", "Martin Weber"),
+  m("Prof. Helen Moore", "h.moore@university.example", "School", "09:51", ["组会改到周四下午 3 点", "地点不变，请提前发进度。"], ["Group meeting moved to Thursday 3 pm", "Same room. Send a progress update first."], "Group meeting moved to Thursday", "Hi all,", "This week's group meeting is moved to Thursday at 3 pm, same room.", "Please send me a short progress update beforehand.", "Helen"),
+  m("GitHub", "noreply@github.com", "Gmail", "09:30", ["依赖库有安全更新", "一个仓库受影响，建议升级。"], ["Security update for a dependency", "One repository is affected. Upgrade advised."], "[GitHub] A security advisory affects one of your repositories", "A dependency used by one of your repositories has a known vulnerability.", "Upgrade to the patched version to resolve this alert."),
+  { ...m("MyProtein", "offers@email.myprotein.com", "Gmail", "08:30", ["促销：蛋白粉 7 折", "周日截止，没有需要你处理的事。"], ["Promotion: 30% off whey", "Ends Sunday. Nothing for you to do."], "30% off all whey, this weekend only", "Our biggest whey sale of the season is here.", "30% off all flavours until Sunday midnight."), html: promo },
+  m("王小明", "xiaoming@friends.example", "QQ", "08:12", ["周末聚餐定在六点", "位子已订好，问你能不能来。"], ["Dinner on Saturday at six", "The table is booked. They ask if you can come."], "周末聚餐", "周六晚上六点，老地方，我订好位子了。", "你能来吗？"),
+  m("PayPal", "service@paypal.com", "Gmail", "昨天|Yesterday", ["付款收据 12.00 美元", "已完成，仅供留存。"], ["Receipt for $12.00", "Completed. For your records."], "Receipt for your payment", "You sent a payment of $12.00 USD.", "Keep this receipt for your records."),
+  { ...m("PayPal", "service@paypal.com", "Gmail", "昨天|Yesterday", ["发件人未通过验证", "自称 PayPal，要求你登录。不要点链接。"], ["Sender could not be verified", "Claims to be PayPal and asks you to sign in. Do not use its links."], "Your account is limited", "Your account has been limited.", "Sign in now to restore access."), authenticated: false },
+  m("Notion", "team@mail.notion.so", "Gmail", "昨天|Yesterday", ["工作区周报", "三个页面有更新。"], ["Weekly workspace digest", "Three pages were updated."], "Your weekly digest", "Three pages in your workspace were updated this week."),
+  m("田中 美咲", "misaki@tanaka-books.example", "QQ", "昨天|Yesterday", ["你订的书已发货", "预计周三送到，不需要签收。"], ["Your book has shipped", "Arrives Wednesday. No signature needed."], "ご注文商品の発送のお知らせ", "ご注文の商品を発送いたしました。", "お届け予定日は水曜日です。受け取りのサインは不要です。"),
+  m("QQ 团队", "10000@qq.com", "QQ", "昨天|Yesterday", ["新设备登录提醒", "如是本人操作可忽略。"], ["New device sign-in", "Ignore this if it was you."], "登录提醒", "你的账号在新设备上登录。", "如果是你本人操作，请忽略这封邮件。"),
+  { ...m("DHL", "noreply@dhl.com", "Gmail", "周日|Sunday", ["包裹明天送达", "预计下午两点到五点。"], ["Parcel arrives tomorrow", "Expected between 2 and 5 pm."], "Ihre Sendung kommt morgen", "Ihre Sendung wird morgen zwischen 14 und 17 Uhr zugestellt."), html: parcel },
+  m("陈静", "chenjing@college.example", "School", "周日|Sunday", ["问你要论文初稿", "希望下周三前收到。"], ["Asks for your paper draft", "Hopes to have it by next Wednesday."], "论文初稿", "你好，论文初稿方便的话下周三之前发我一份。", "陈静"),
+];

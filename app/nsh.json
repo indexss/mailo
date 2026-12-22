@@ -1,0 +1,45 @@
+{
+  "name": "mailo",
+  "id": "app.mailo.desktop",
+  "version": "0.1.0",
+  "build": 1,
+  "theme": "theme.json",
+  "icon": "icon.png",
+  "capabilities": {
+    "webview": {
+      "hosts": []
+    },
+    "windows": true,
+    "notifications": true,
+    "application": true,
+    "process": {
+      "execute": [
+        "/Applications/mailo.app/Contents/MacOS/mailo-core",
+        "/Applications/mailo.app/Contents/MacOS/mailo-notify"
+      ],
+      "env": [
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "DISPLAY",
+        "WAYLAND_DISPLAY"
+      ]
+    },
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http",
+        "mailto"
+      ]
+    },
+    "fs": {
+      "write": [
+        "${dataDir}"
+      ],
+      "read": [
+        "${dataDir}"
+      ]
+    },
+    "picker": true
+  },
+  "singleInstance": true
+}
