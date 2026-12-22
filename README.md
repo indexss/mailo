@@ -23,7 +23,7 @@ Every mail gets a clear title and a few short points in your language. The origi
 
 ### Assistant
 
-Ask about your mail, or tell it what to do: find, sort, archive, delete, draft a reply. It shows you the changes before it makes them.
+Ask about your mail, or tell it what to do: find, sort, archive, delete, draft a reply. It asks before it moves or deletes mail, and you can undo what it did.
 
 <img src="assets/assistant.png" alt="The assistant lists promotions to delete and waits for a yes">
 
