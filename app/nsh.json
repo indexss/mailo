@@ -10,6 +10,7 @@
       "hosts": []
     },
     "windows": true,
+    "clipboard": true,
     "notifications": true,
     "application": true,
     "process": {

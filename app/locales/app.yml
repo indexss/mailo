@@ -65,6 +65,10 @@ sent_demo: { en: "Sample mailbox: nothing was really sent", zh: 这是样例邮�
 drafts_gone: { en: "Deleted %{n} drafts", zh: "已删除 %{n} 封草稿" }
 drafts_delete: { en: "Delete %{n} drafts", zh: "删除这 %{n} 封草稿" }
 open_draft: { en: "Go on writing", zh: "接着写" }
+cut: { en: "Cut", zh: "剪切" }
+copy: { en: "Copy", zh: "拷贝" }
+paste: { en: "Paste", zh: "粘贴" }
+copy_failed: { en: "The clipboard did not take it.", zh: "没能拷贝到剪贴板。" }
 select_all: { en: "Select all", zh: "全选" }
 select_none: { en: "Deselect", zh: "取消选择" }
 picked_drafts: { en: "%{n} drafts selected", zh: "选中 %{n} 封草稿" }

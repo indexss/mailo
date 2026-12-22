@@ -16,9 +16,15 @@ export function runs(s: Pick<Signature, "lines" | "rich" | "look">): Run[][] {
   const name = s.look === "mono" ? -1 : nameLine(s.lines);
   return s.lines.map((text, i) => (text ? [{ text, ...(i === name ? { bold: true } : {}) }] : []));
 }
+/** Text pasted from a page or a chat can come as one piece with breaks inside: each break begins a line. */
+export function broken(line: Run[]): Run[][] {
+  const out: Run[][] = [[]];
+  for (const r of line) String(r.text ?? "").split(/\r\n|[\n\r\u2028\u2029]/).forEach((text, i) => { if (i) out.push([]); if (text) out.at(-1)!.push({ ...r, text }); });
+  return out;
+}
 /** What may be stored and sent: blanks inside a line stay, for they may be part of the design. */
 export function tidy<S extends Omit<Signature, "id">>(s: S): S {
-  const rich = (s.rich ?? s.lines.map((text): Run[] => [{ text }])).slice(0, 100).map((line) => {
+  const rich = (s.rich ?? s.lines.map((text): Run[] => [{ text }])).flatMap(broken).slice(0, 100).map((line) => {
     let room = MOST.width;
     const out = line.map((r) => { const text = String(r.text ?? "").replace(/\t/g, "    ").replace(/[\u00a0\u2007\u202f]/g, " ").replace(/[\p{Cc}\u200b\u2028-\u202e\u2066-\u2069\ufeff]/gu, "").slice(0, Math.max(0, room)); room -= text.length; return { text, ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}) }; });
     for (let i = out.length - 1; i >= 0; i--) { out[i].text = out[i].text.trimEnd(); if (out[i].text) break; }

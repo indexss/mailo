@@ -3,13 +3,14 @@ import { createRichEditor, RichEditor, starterKit, toggleMark } from "nsh/base";
 import { Menu, Window, type MenuItem } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { ask } from "../core";
-import { drawn, LOOKS, nameLine, runs } from "../core/signature";
+import { broken, drawn, LOOKS, nameLine, runs } from "../core/signature";
 import type { Question, Run } from "../core/types";
 import boldIcon from "../icons/bold.svg";
 import italicIcon from "../icons/italic.svg";
 import sparkle from "../icons/sparkle.svg";
 import { accent, accounts, attempt, boxOf, explain, hasAi, signatures, type Signature } from "../state";
 import { Colors } from "./Colors";
+import { popText } from "./edit";
 import { Button, Card, Chip, Choice, Field, IconButton, Line, task } from "./kit";
 import { openSettings } from "./Settings";
 
@@ -57,7 +58,7 @@ function toRuns(doc: Node): Run[][] {
     out.push(line);
   };
   (doc.content ?? []).forEach(block);
-  return out;
+  return out.flatMap(broken);
 }
 
 /** One signature of the library. Whatever is changed is kept at once. */
@@ -91,6 +92,7 @@ function Edit(props: { id: number; onGone: () => void }) {
         <RichEditor
           editor={editor}
           testID="signature-text"
+          onContextMenu={(e) => popText(editor, e)}
           placeholder={t("signature_hint")}
           autoCorrect={false}
           class="min-h-[104px]"

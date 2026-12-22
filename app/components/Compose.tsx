@@ -21,6 +21,7 @@ import sparkle from "../icons/sparkle.svg";
 import strikeIcon from "../icons/strike.svg";
 import translateIcon from "../icons/translate.svg";
 import { accent, accounts, attempt, completion, hasAi, inView, explain, holdKeys, isMine, letters, moving, notice, picked, place, say, setAside, settings, signatures, size, type Address, type Draft, type Mail } from "../state";
+import { popText } from "./edit";
 import { beside, Button, IconButton, later, task, tip } from "./kit";
 import { openSettings } from "./Settings";
 import { popSignatures, Signed } from "./Signature";
@@ -471,6 +472,7 @@ export function Compose(props: { draft: Draft; before: string; id: string; start
       <RichEditor
         editor={editor}
         testID="composer"
+        onContextMenu={(e) => popText(editor, e)}
         placeholder={t("write_here")}
         autoCorrect={false}
         onCompositionChange={touched}

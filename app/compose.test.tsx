@@ -227,3 +227,48 @@ test("an address typed over an old suggestion is the one that counts", async () 
   await app.waitUntil(() => app.count("to-chip") === 1);
   expect(app.texts().some((x) => x.includes("bob@example.org"))).toBe(true);
 });
+
+test("a signature pasted in one piece keeps its lines when it is opened again", async () => {
+  const app = await app0();
+  await app.keyboard.press("mod+,");
+  await app.waitFor("tab-accounts");
+  await app.press("tab-accounts");
+  await app.press("signature-me@gmail.example");
+  await app.waitFor("designer");
+  await app.press("signature-new");
+  await app.waitFor("signature-text");
+  const text = "Best regards,\n\n----------------\nMia Muster\nStudent, Physics";
+  await app.paste("signature-text", { text, html: `<pre><code>${text}</code></pre>` });
+  await app.wait(900);
+  // To another one and back.
+  await app.press("signature-new");
+  await app.waitUntil(() => !app.value("signature-text"));
+  await app.press("pick-1");
+  await app.waitUntil(() => app.value("signature-text") === text);
+});
+
+test("what is being written can be copied and cut, with the keys and with a right click", async () => {
+  // The clipboard of a test window is its own, not the one of this computer.
+  const app = await app0();
+  await app.press("mail-2");
+  await app.press("reply-all");
+  await app.waitFor("composer");
+  await app.type("composer", "One two");
+  await app.wait(300);
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("mod+c");
+  await app.waitUntil(() => app.clipboard() === "One two");
+  await app.type("composer", "Three four");
+  await app.wait(300);
+  await app.keyboard.press("mod+a");
+  await app.rightClick("composer");
+  await app.chooseMenuItem("拷贝");
+  await app.waitUntil(() => app.clipboard() === "Three four");
+  expect(app.value("composer")).toBe("Three four");
+  await app.rightClick("composer");
+  await app.chooseMenuItem("剪切");
+  await app.waitUntil(() => !app.value("composer"));
+  await app.rightClick("composer");
+  await app.chooseMenuItem("粘贴");
+  await app.waitUntil(() => app.value("composer") === "Three four");
+});

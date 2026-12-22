@@ -47,6 +47,13 @@ test("a design made of characters keeps its blanks, weights are kept, and nothin
   expect(signed({ id: 1, ...rich }).html).toContain("<i>&lt;img src=x&gt;</i>");
 });
 
+test("breaks inside one piece begin lines, with the weight they had", () => {
+  const s = tidy({ ...one("A", "ignored"), rich: [[{ text: "Me\n\nX ", bold: true }, { text: "University\r\n-----" }]] });
+  expect(s.lines).toEqual(["Me", "", "X University", "-----"]);
+  expect(s.rich).toEqual([[{ text: "Me", bold: true }], [], [{ text: "X ", bold: true }, { text: "University" }], [{ text: "-----" }]]);
+  expect(tidy(one("B", "Me\nX University")).lines).toEqual(["Me", "X University"]);
+});
+
 test("the AI asks first, then gives several; the looks are mailo's own", async () => {
   const asked: any[] = [];
   const { engine } = await office("openai", (m) => m.add("INBOX", letter(1)), [], (q) => {
