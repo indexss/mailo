@@ -17,25 +17,25 @@ curl -fsSL https://raw.githubusercontent.com/indexss/mailo/main/install.sh | sh
 
 ### Summaries
 
-*Nietzsche wanted to say in ten sentences what others say in a book.* mailo takes three: a clear title and a few points, in your language, with the original right below.
+Every mail gets a clear title and a few short points in your language. The original is right below.
 
 <img src="assets/summary.png" alt="A German letter, summed up in three English points">
 
 ### Assistant
 
-*Socrates complained that writing, when you question it, only repeats itself.* Now your mail answers. Ask it anything, or say what you want done: you see the changes first, and you decide.
+Ask about your mail, or tell it what to do: find, sort, archive, delete, draft a reply. It shows you the changes before it makes them.
 
 <img src="assets/assistant.png" alt="The assistant lists promotions to delete and waits for a yes">
 
 ### Suggestions
 
-*For Nietzsche, forgetting is a strength, the doorkeeper of a quiet mind.* mailo shows who waits for your answer, and what you may let go to the archive.
+See who is waiting for your answer, which replies to write, and which mail can be archived. Archive it all in one click.
 
 <img src="assets/suggestions.png" alt="Mail to answer, ideas, and mail that can be archived">
 
 ### Smart labels
 
-*Socrates asked for a definition, then tried it on examples.* So does a label: describe it in your own words, and it learns from what you move in and out.
+Describe a label in your own words and new mail is sorted into it. Move mail in or out and the label learns from it.
 
 <img src="assets/labels.png" alt="A new label called Travel, described in one sentence">
 
