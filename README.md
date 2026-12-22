@@ -15,41 +15,17 @@
 curl -fsSL https://raw.githubusercontent.com/indexss/mailo/main/install.sh | sh
 ```
 
-### Summaries
+<img src="assets/summary.png" alt="Summaries. Every mail gets a clear title and a few short points, in your language. The original is right below." width="100%">
 
-Every mail gets a clear title and a few short points in your language. The original is right below.
+<img src="assets/todos.png" alt="To-dos. The AI reads each new mail and writes down what you have to do, with the deadline if there is one. One click opens the mail." width="100%">
 
-<img src="assets/summary.png" alt="A German letter, summed up in three English points">
+<img src="assets/assistant.png" alt="Assistant. Ask about your mail, or tell it what to do: find, sort, archive, delete, reply. It asks before it moves or deletes mail, and you can undo it." width="100%">
 
-### To-dos
+<img src="assets/memory.png" alt="Memory. The assistant keeps learning what you like. Tell it once and it changes its rules. It also learns from what you do, and you can edit or erase all of it." width="100%">
 
-The AI reads each new mail and writes down what you have to do, with the deadline if the mail names one. One click opens the mail it came from.
+<img src="assets/suggestions.png" alt="Suggestions. See who is waiting for your answer, which replies to write, and which mail can go to the archive." width="100%">
 
-<img src="assets/todos.png" alt="A mail that asks for an answer by Friday, and the to-do made from it">
-
-### Assistant
-
-Ask about your mail, or tell it what to do: find, sort, archive, delete, draft a reply. It asks before it moves or deletes mail, and you can undo what it did.
-
-<img src="assets/assistant.png" alt="The assistant lists promotions to delete and waits for a yes">
-
-### Memory
-
-The assistant keeps learning what you like. Tell it once, and it changes its rules on the spot. It also picks up habits from what you star, what you archive, and how you change your to-dos. You can read, edit or erase everything it has learned.
-
-<img src="assets/memory.png" alt="The assistant adds a rule after one remark, beside the list of habits it has learned">
-
-### Suggestions
-
-See who is waiting for your answer, which replies to write, and which mail can be archived. Archive it all in one click.
-
-<img src="assets/suggestions.png" alt="Mail to answer, ideas, and mail that can be archived">
-
-### Smart labels
-
-Describe a label in your own words and new mail is sorted into it. Move mail in or out and the label learns from it.
-
-<img src="assets/labels.png" alt="A new label called Travel, described in one sentence">
+<img src="assets/labels.png" alt="Smart labels. Describe a label in your own words and new mail is sorted into it. Move mail in or out, and the label learns." width="100%">
 
 ## Begin
 
