@@ -304,7 +304,8 @@ test("taking back what the agent did leaves a label the user has given anew", as
 test("mail to very many people comes in as many parts as it takes, and the newest answer about ticks wins", async () => {
   const { engine, store, id } = await office("anthropic", (m) => { m.add("INBOX", letter(1)); }, []);
   const cc = Array.from({ length: 350 }, (_, i) => ({ name: `Somebody With A Name ${i}`, email: `somebody.${i}@example.org` }));
-  for (let i = 0; i < 300; i++) store.add("me@x.org", "inbox", 5000 + i, { messageId: `<b${i}@x>`, references: "", from: { name: "n", email: "n@x.org" }, to: [], cc, replyTo: [], subject: `Bulk ${i}`, text: "t", html: null, date: 1e12 + i, attachments: [], headers: new Map() } as any, { unread: false, starred: false, verified: null, partial: false });
+  // Without a number: the server does not have these, and a look at it in the middle of the test would take them away again.
+  for (let i = 0; i < 300; i++) store.add("me@x.org", "inbox", null, { messageId: `<b${i}@x>`, references: "", from: { name: "n", email: "n@x.org" }, to: [], cc, replyTo: [], subject: `Bulk ${i}`, text: "t", html: null, date: 1e12 + i, attachments: [], headers: new Map() } as any, { unread: false, starred: false, verified: null, partial: false });
   const got: number[] = [];
   for (;;) {
     const r = engine.list({ view: "inbox", limit: 500, offset: got.length });

@@ -207,7 +207,8 @@ test("more than 500 mails: the second call takes the rest", async () => {
   const label = () => ({ calls: [["change_mail", { do: "label", title: "x", label: "账", set: "S1" }]] as [string, object][] });
   const o = await office("anthropic", chase, [() => ({ calls: [["find_mail", { words: ["Bulk"], show: "count" }]] }), label, (r) => ({ text: r[0].content, ...label() }), (r) => ({ text: r[0].content })]);
   const parsed = (i: number): any => ({ messageId: `<b${i}@x>`, references: "", from: { name: "n", email: "n@x.org" }, to: [], cc: [], replyTo: [], subject: `Bulk ${i}`, text: "t", html: null, date: 1e12 + i, attachments: [], headers: new Map() });
-  for (let i = 0; i < 501; i++) o.store.add("me@x.org", "inbox", 5000 + i, parsed(i), { unread: false, starred: false, verified: null, partial: false });
+  // Without a number: the server does not have these, and a look at it in the middle of the test would take them away again.
+  for (let i = 0; i < 501; i++) o.store.add("me@x.org", "inbox", null, parsed(i), { unread: false, starred: false, verified: null, partial: false });
   const l = o.store.saveLabel({ name: "账", color: "#112233", rule: "" });
   // One has it from the AI already: the person's word makes it stay.
   const one = o.store.find({ words: ["Bulk"] })[0].id;
