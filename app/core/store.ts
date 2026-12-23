@@ -3,17 +3,18 @@ import { Database } from "bun:sqlite";
 import { tidy } from "./signature";
 import { hue, initials, classify, registrableDomain, split } from "./avatars";
 import { fuller, type Parsed } from "./mime";
+import { inviteOf } from "./invite";
 import { linked } from "./links";
-import type { Address, AiSettings, Attachment, Briefing, Desk, Digest, Draft, Folder, Label, Language, Mail, Mark, Own, Past, Server, Signature, Todo } from "./types";
+import type { Address, AiSettings, Attachment, Briefing, Desk, Digest, Draft, Folder, Invite, Label, Language, Mail, Mark, Own, Past, Server, Signature, Todo } from "./types";
 
 /** Of the file. */
-export const VERSION = 8;
+export const VERSION = 11;
 /** What a new mailo starts with. */
 export const MODEL = "claude-sonnet-5-6";
-export type AccountRow = { email: string; name: string; kind: "imap" | "demo"; color?: string; imap: Server; smtp: Server; /** Opened with tokens from Microsoft: who signed in there. */ microsoft?: string; /** The number of one of `signatures`. */ signature?: number };
+export type AccountRow = { email: string; name: string; kind: "imap" | "demo"; color?: string; imap: Server; smtp: Server; /** Opened with tokens from Microsoft: who signed in there. */ microsoft?: string; /** The number of one of `signatures`. */ signature?: number; };
 export type Row = {
   id: number; account: string; folder: Folder; uid: number | null; msgid: string; refs: string; sender: string; email: string; to_json: string; cc_json: string;
-  subject: string; snippet: string; date: number; unread: number; starred: number; verified: number | null; attachments: string; text: string; html: string | null; partial: number; kept: number; reply_to: string;
+  subject: string; snippet: string; date: number; unread: number; starred: number; verified: number | null; attachments: string; text: string; html: string | null; partial: number; kept: number; reply_to: string; /** An `Invite`; empty: none, null: nobody has looked. */ invite: string | null;
 };
 
 /** Where the server has a mail: the number in the folder, and the folder's own. */
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS accounts (email TEXT PRIMARY KEY, json TEXT NOT NULL)
 CREATE TABLE IF NOT EXISTS mails (
   id INTEGER PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, uid INTEGER, msgid TEXT NOT NULL, refs TEXT NOT NULL, sender TEXT NOT NULL, email TEXT NOT NULL,
   to_json TEXT NOT NULL, cc_json TEXT NOT NULL, subject TEXT NOT NULL, snippet TEXT NOT NULL, date INTEGER NOT NULL, unread INTEGER NOT NULL, starred INTEGER NOT NULL,
-  verified INTEGER, attachments TEXT NOT NULL, text TEXT NOT NULL, html TEXT, partial INTEGER NOT NULL, kept INTEGER NOT NULL DEFAULT 0, reply_to TEXT NOT NULL DEFAULT '[]', UNIQUE (account, folder, uid));
+  verified INTEGER, attachments TEXT NOT NULL, text TEXT NOT NULL, html TEXT, partial INTEGER NOT NULL, kept INTEGER NOT NULL DEFAULT 0, reply_to TEXT NOT NULL DEFAULT '[]', invite TEXT, UNIQUE (account, folder, uid));
 CREATE INDEX IF NOT EXISTS mails_by_date ON mails (folder, date DESC);
 CREATE INDEX IF NOT EXISTS mails_by_msgid ON mails (account, msgid);
 CREATE TABLE IF NOT EXISTS folders (account TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL, low INTEGER, top INTEGER, name TEXT, PRIMARY KEY (account, folder));
@@ -53,12 +54,14 @@ CREATE TABLE IF NOT EXISTS digests (mail INTEGER NOT NULL REFERENCES mails ON DE
 CREATE TABLE IF NOT EXISTS translations (mail INTEGER NOT NULL REFERENCES mails ON DELETE CASCADE, lang TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (mail, lang));
 CREATE TABLE IF NOT EXISTS labels (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, rule TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, learns INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS mail_labels (mail INTEGER NOT NULL REFERENCES mails ON DELETE CASCADE, label INTEGER NOT NULL REFERENCES labels ON DELETE CASCADE, state TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mail, label));
-CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, mail INTEGER REFERENCES mails ON DELETE SET NULL, source TEXT UNIQUE, created INTEGER NOT NULL, due TEXT, dated INTEGER NOT NULL DEFAULT 0, account TEXT);
+CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, mail INTEGER REFERENCES mails ON DELETE SET NULL, source TEXT UNIQUE, created INTEGER NOT NULL, due TEXT, dated INTEGER NOT NULL DEFAULT 0, account TEXT, starts INTEGER, ends INTEGER);
 CREATE TABLE IF NOT EXISTS briefings (id INTEGER PRIMARY KEY, created INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS drafts (id INTEGER PRIMARY KEY, updated INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS habits (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, what TEXT NOT NULL, mail INTEGER NOT NULL, sender TEXT NOT NULL, email TEXT NOT NULL, subject TEXT NOT NULL, note TEXT NOT NULL, UNIQUE (mail, what));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pictures (key TEXT PRIMARY KEY, data TEXT, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS events (owner TEXT NOT NULL, calendar TEXT NOT NULL, id TEXT NOT NULL, uid TEXT NOT NULL, day INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (owner, calendar, id));
+CREATE INDEX IF NOT EXISTS events_by_time ON events (owner, start);
 CREATE TABLE IF NOT EXISTS gone (name TEXT PRIMARY KEY, id INTEGER NOT NULL);
 ${["mails", "todos", "drafts", "labels", "habits"].map((t) => `CREATE TRIGGER IF NOT EXISTS ${t}_gone AFTER DELETE ON ${t} BEGIN INSERT INTO gone VALUES ('${t}', old.id) ON CONFLICT (name) DO UPDATE SET id = max(id, excluded.id); END;`).join("\n")}`;
 /** A number no row ever had: a plan or an undo that still speaks of a deleted mail must not hit another one. */
@@ -141,6 +144,10 @@ export class Store {
       const service = this.ai;
       if (service.model === "claude-sonnet-5" && service.kind === "anthropic" && /^https:\/\/api\.anthropic\.com(\/|$)/.test(service.baseUrl)) this.set("ai", { ...service, model: MODEL });
     })();
+    if (from < 10 && !this.db.query("SELECT 1 FROM pragma_table_info('mails') WHERE name = 'invite'").get()) this.db.exec("ALTER TABLE mails ADD COLUMN invite TEXT");
+    // When a to-do is to be worked on.
+    if (from < 11) for (const c of ["starts", "ends"]) if (!this.db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = ?").get(c)) this.db.exec(`ALTER TABLE todos ADD COLUMN ${c} INTEGER`);
+    this.db.exec("CREATE INDEX IF NOT EXISTS mails_invited ON mails (account) WHERE invite > ''");
     // A to-do whose mail goes still says which mailbox it is from.
     this.db.exec("CREATE TRIGGER IF NOT EXISTS todos_from BEFORE DELETE ON mails BEGIN UPDATE todos SET account = old.account WHERE mail = old.id; END");
     // One open to-do for each mail. What there is already too many of stays on the list, as one the user wrote.
@@ -154,6 +161,9 @@ export class Store {
     return r ? JSON.parse(r.json) : fallback;
   }
   set(key: string, value: unknown) { this.db.query("INSERT OR REPLACE INTO settings VALUES (?, ?)").run(key, JSON.stringify(value)); }
+  drop(key: string) { this.db.query("DELETE FROM settings WHERE key = ?").run(key); }
+  /** All settings whose name begins like this. */
+  under<T>(start: string): [string, T][] { return this.db.query<{ key: string; json: string }, [string]>("SELECT key, json FROM settings WHERE substr(key, 1, length(?1)) = ?1").all(start).map((r) => [r.key, JSON.parse(r.json)]); }
   get signatures() { return this.get<Signature[]>("signatures", []); }
   /** The language of the summaries until the user chooses one. */
   first: Language = "zh";
@@ -225,18 +235,27 @@ export class Store {
       }
       if (moved) { this.db.query("UPDATE mails SET uid = ?1, date = CASE WHEN msgid = '' THEN coalesce(?3, date) ELSE date END WHERE id = ?2").run(uid, moved.id, extra.date || null); return { id: moved.id, fresh: false }; }
     }
-    const { id } = this.db.query<{ id: number }, Record<string, string | number | null>>(`INSERT INTO mails (id, account, folder, uid, msgid, refs, sender, email, to_json, cc_json, subject, snippet, date, unread, starred, verified, attachments, text, html, partial, reply_to)
-      VALUES (${next("mails")}, $account, $folder, $uid, $msgid, $refs, $sender, $email, $to, $cc, $subject, $snippet, $date, $unread, $starred, $verified, $attachments, $text, $html, $partial, $reply) RETURNING id`).get({
+    const { id } = this.db.query<{ id: number }, Record<string, string | number | null>>(`INSERT INTO mails (id, account, folder, uid, msgid, refs, sender, email, to_json, cc_json, subject, snippet, date, unread, starred, verified, attachments, text, html, partial, reply_to, invite)
+      VALUES (${next("mails")}, $account, $folder, $uid, $msgid, $refs, $sender, $email, $to, $cc, $subject, $snippet, $date, $unread, $starred, $verified, $attachments, $text, $html, $partial, $reply, $invite) RETURNING id`).get({
       account, folder, uid, msgid: m.messageId, refs: m.references, sender: m.from.name, email: m.from.email, to: JSON.stringify(m.to), cc: JSON.stringify(m.cc), subject: m.subject,
       snippet: snippet(m.text), date: extra.date || m.date, unread: +extra.unread, starred: +extra.starred, verified: extra.verified === null ? null : +extra.verified,
-      attachments: JSON.stringify(visible(m)), text: m.text, html: m.html, partial: +extra.partial, reply: JSON.stringify(m.replyTo),
+      attachments: JSON.stringify(visible(m)), text: m.text, html: m.html, partial: +extra.partial, reply: JSON.stringify(m.replyTo), invite: extra.partial ? null : invitation(m),
     })!;
     // Another copy of a mail that is here has its labels too.
     for (const other of this.copies(id)) if (other !== id) this.db.query("INSERT OR IGNORE INTO mail_labels (mail, label, state, at) SELECT ?1, label, state, at FROM mail_labels WHERE mail = ?2").run(id, other);
     return { id, fresh: true };
   }
   complete(id: number, m: Parsed) {
-    this.db.query("UPDATE mails SET text = ?, html = ?, attachments = ?, snippet = ?, partial = 0 WHERE id = ?").run(m.text, m.html, JSON.stringify(visible(m)), snippet(m.text), id);
+    this.db.query("UPDATE mails SET text = ?, html = ?, attachments = ?, snippet = ?, invite = ?, partial = 0 WHERE id = ?").run(m.text, m.html, JSON.stringify(visible(m)), snippet(m.text), invitation(m), id);
+  }
+
+  /** Notes what a mail of which it was not known yet invites to. */
+  invited(id: number, m: Parsed) { this.db.query("UPDATE mails SET invite = ? WHERE id = ?").run(invitation(m), id); }
+  /** All that the mails of an account invite to, the newest last, and who sent each. */
+  invitedTo(account: string): { invite: Invite; mail: number; email: string; verified: number | null }[] { return this.db.query<{ id: number; invite: string; email: string; verified: number | null }, [string]>("SELECT id, invite, email, verified FROM mails WHERE account = ? AND invite > '' ORDER BY date").all(account).map((r) => ({ invite: JSON.parse(r.invite) as Invite, mail: r.id, email: r.email, verified: r.verified })); }
+  /** What other mails of the account say of an event, by its UID. */
+  invites(account: string, uid: string): (Invite & { mail: number; email: string; verified: number | null })[] {
+    return this.db.query<{ id: number; invite: string; email: string; verified: number | null }, [string]>("SELECT id, invite, email, verified FROM mails WHERE account = ? AND invite > ''").all(account).map((r) => ({ ...(JSON.parse(r.invite) as Invite), mail: r.id, email: r.email, verified: r.verified })).filter((i) => i.uid === uid);
   }
 
   /** Hands what is known of a mail to its other copy in the account, when one is about to go. */
@@ -330,7 +349,7 @@ export class Store {
     });
     const from = `FROM mails m LEFT JOIN digests d ON d.mail = m.id AND d.lang = $lang WHERE ${where.join(" AND ")}`;
     const total = this.db.query<{ n: number }, Record<string, string | number>>(`SELECT count(*) n ${from}`).get(args)!.n;
-    const rows = this.db.query<Row & { digest: string | null; labels: string }, Record<string, string | number>>(`SELECT m.id, account, folder, sender, email, to_json, cc_json, subject, snippet, date, unread, starred, verified, attachments, d.json digest,
+    const rows = this.db.query<Row & { digest: string | null; labels: string }, Record<string, string | number>>(`SELECT m.id, account, folder, sender, email, to_json, cc_json, subject, snippet, date, unread, starred, verified, attachments, invite, d.json digest,
       (SELECT json_group_array(l.label) FROM mail_labels l WHERE l.mail = m.id AND l.state <> 'no') labels ${from} ORDER BY date DESC, m.id DESC LIMIT $limit OFFSET $offset`).all({ ...args, limit: p.limit, offset: p.offset ?? 0 });
     return { mails: rows.map(present), total };
   }
@@ -465,15 +484,16 @@ export class Store {
   /** The most urgent first; a day without an hour lasts until its end. What the user wrote themselves shows whichever accounts are chosen. */
   todos(all = false): Todo[] {
     const only = all ? [] : this.views.todos;
-    return this.db.query<{ id: number; text: string; due: string | null; done: number; mail: number | null; sender: string | null; account: string | null }, []>("SELECT t.id, t.text, t.due, t.done, t.mail, m.sender, coalesce(m.account, t.account) account FROM todos t LEFT JOIN mails m ON m.id = t.mail WHERE t.done < 2 ORDER BY t.done, CASE WHEN t.done OR t.due IS NULL THEN '9999' WHEN length(t.due) = 10 THEN t.due || 'T23:59' ELSE t.due END, t.id DESC").all()
-      .map((t) => ({ id: t.id, text: t.text, due: t.due, done: !!t.done, mail: t.mail, from: t.sender, account: t.account }))
+    return this.db.query<{ id: number; text: string; due: string | null; done: number; mail: number | null; sender: string | null; account: string | null; starts: number | null; ends: number | null }, []>("SELECT t.id, t.text, t.due, t.done, t.mail, t.starts, t.ends, m.sender, coalesce(m.account, t.account) account FROM todos t LEFT JOIN mails m ON m.id = t.mail WHERE t.done < 2 ORDER BY t.done, CASE WHEN t.done OR t.due IS NULL THEN '9999' WHEN length(t.due) = 10 THEN t.due || 'T23:59' ELSE t.due END, t.id DESC").all()
+      .map((t) => ({ id: t.id, text: t.text, due: t.due, done: !!t.done, mail: t.mail, from: t.sender, account: t.account, at: t.starts !== null && t.ends !== null ? { start: t.starts, end: t.ends } : null }))
       .filter((t) => !only.length || !t.account || only.includes(t.account));
   }
-  todoRows(ids: number[]) { return this.db.query<{ id: number; text: string; done: number; due: string | null; dated: number; mail: number | null }, [string]>("SELECT id, text, done, due, dated, mail FROM todos WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)); }
+  todoRows(ids: number[]) { return this.db.query<{ id: number; text: string; done: number; due: string | null; dated: number; mail: number | null; starts: number | null; ends: number | null }, [string]>("SELECT id, text, done, due, dated, mail, starts, ends FROM todos WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)); }
   /** False when it would be a second open one for its mail. */
-  putTodo(t: { id: number; text: string; done: number; due: string | null; dated: number }): boolean {
+  putTodo(t: { id: number; text: string; done: number; due: string | null; dated: number; starts?: number | null; ends?: number | null }): boolean {
     if (!t.done && this.rival(t.id)) return false;
     this.db.query("UPDATE todos SET text = ?, done = ?, due = ?, dated = ? WHERE id = ?").run(t.text, t.done, t.due, t.dated, t.id);
+    if (t.starts !== undefined && t.ends !== undefined) this.db.query("UPDATE todos SET starts = ?, ends = ? WHERE id = ?").run(t.starts, t.ends, t.id);
     return true;
   }
   /** Another open to-do of the same mail. */
@@ -483,6 +503,7 @@ export class Store {
     const source = mail && !this.db.query("SELECT 1 FROM todos WHERE source = ?").get(`mail:${mail}`) ? `mail:${mail}` : null;
     return this.db.query<{ id: number }, [string, string | null, number, number | null, string | null, number]>(`INSERT INTO todos (id, text, due, dated, mail, source, created) VALUES (${next("todos")}, ?, ?, ?, ?, ?, ?) RETURNING id`).get(text, due, +!!due, mail, source, Date.now())!.id;
   }
+  planTodo(id: number, at: { start: number; end: number } | null) { this.db.query("UPDATE todos SET starts = ?, ends = ? WHERE id = ?").run(at?.start ?? null, at?.end ?? null, id); }
   /** The open to-do of a mail. */
   todoOf(mail: number) { return this.db.query<{ id: number; text: string; due: string | null }, [number]>("SELECT id, text, due FROM todos WHERE mail = ? AND done = 0 ORDER BY id LIMIT 1").get(mail); }
   dropTodo(id: number) { this.db.query("DELETE FROM todos WHERE id = ?").run(id); }
@@ -614,6 +635,7 @@ export class Store {
 }
 
 const snippet = (text: string) => text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim().slice(0, 200);
+const invitation = (m: Parsed) => { const i = inviteOf(m.attachments); return i ? JSON.stringify(i) : ""; };
 const visible = (m: Parsed): Attachment[] => m.attachments.filter((a) => !(a.cid && a.type.startsWith("image/"))).map(({ name, type, size }) => ({ name, type, size }));
 
 /** A sender's initials and color, and the names their pictures are found under (`picture` events). */
@@ -635,6 +657,6 @@ function present(r: Row & { digest: string | null; labels: string }): Mail {
   const verified = r.verified === null ? null : !!r.verified;
   return {
     id: r.id, account: r.account, folder: r.folder, from: { name: r.sender, email: r.email }, to: JSON.parse(r.to_json), cc: JSON.parse(r.cc_json), subject: r.subject, snippet: r.snippet, date: r.date,
-    unread: !!r.unread, starred: !!r.starred, verified, attachments: JSON.parse(r.attachments), digest: r.digest ? JSON.parse(r.digest) : null, labels: JSON.parse(r.labels), avatar: avatarOf(r.sender, r.email, verified, r.account),
+    unread: !!r.unread, starred: !!r.starred, verified, attachments: JSON.parse(r.attachments), digest: r.digest ? JSON.parse(r.digest) : null, labels: JSON.parse(r.labels), avatar: avatarOf(r.sender, r.email, verified, r.account), ...(r.invite ? { invites: true } : {}),
   };
 }

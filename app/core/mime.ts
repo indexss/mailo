@@ -1,5 +1,6 @@
 // Reads and writes mail (RFC 5322, 2045-2047, 2231). Raw mail is handled as a latin1 string: one character a byte.
 import { randomUUID } from "node:crypto";
+import { domainToASCII } from "node:url";
 import type { Address, Attachment } from "./types";
 
 export type Parsed = {
@@ -132,6 +133,8 @@ export function parse(source: Buffer | string): Parsed {
   walk(raw, "text/plain", 0);
 
   const html = htmls.length ? htmls.join("<hr>") : null;
+  // A picture the text does not show is a file like any other, whatever number it carries.
+  for (const a of attachments) if (a.cid && !(html && [...html.matchAll(/cid:([^"'\s)>]+)/gi)].some(([, c]) => c === a.cid || c === encodeURIComponent(a.cid!)))) a.cid = null;
   const date = Date.parse(one("date").replace(/\(.*\)/, ""));
   return {
     from: parseAddresses(one("from"))[0] ?? { name: "?", email: "" },
@@ -176,7 +179,7 @@ export function htmlToText(html: string): string {
 export { escapeHtml } from "./html";
 
 const word = (s: string) => {
-  if (/^[\x20-\x7e]*$/.test(s) && !s.includes("=?")) return s;
+  if (/^[\x20-\x7e]*$/.test(s) && !s.includes("=?") && s.length < 400) return s;
   // At most 75 characters a word, never splitting a character.
   const words: string[] = [];
   let now = "";
@@ -185,11 +188,19 @@ const word = (s: string) => {
 };
 // A header never contains a line break of the caller's: that would let text add headers.
 const clean = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
+/** An address as every server understands it: a domain in other letters has a plain form, a name in front of the @ has none. */
+export function reachable(email: string): string | null {
+  const e = clean(email).replace(/[<>\s,]/g, ""), at = e.lastIndexOf("@"), host = domainToASCII(e.slice(at + 1));
+  // Whatever a web address would take as the end of the name, such as "/", is no part of one.
+  if (/[\x00-\x2c/:-@[-^`{-\x7f]/.test(e.slice(at + 1))) return null;
+  // Brackets, quotes and the like mean something else in front of the @: others would read another address.
+  return at > 0 && host && /^(?:[\w!#$%&'*+/=?^`{|}~.-]+|"[\w!#$%&'*+/=?^`{|}~.()\[\]:;@-]+")$/.test(e.slice(0, at)) ? `${e.slice(0, at)}@${/^[\x21-\x7e]+$/.test(e.slice(at + 1)) ? e.slice(at + 1) : host}` : null;
+}
 const address = (a: Address) => {
   const name = clean(a.name);
   const email = clean(a.email).replace(/[<>\s,]/g, "");
   if (!name || name === email || name === email.split("@")[0]) return email;
-  return `${/^[\x20-\x7e]*$/.test(name) ? `"${name.replace(/(["\\])/g, "\\$1")}"` : word(name)} <${email}>`;
+  return `${/^[\x20-\x7e]*$/.test(name) && name.length < 400 ? `"${name.replace(/(["\\])/g, "\\$1")}"` : word(name)} <${email}>`;
 };
 const wrap = (b: Buffer) => b.toString("base64").replace(/.{76}/g, "$&\r\n");
 
@@ -204,7 +215,9 @@ export function build(m: { from: Address; to: Address[]; cc: Address[]; subject:
   };
   const body = multi("alternative", [part("text/plain; charset=utf-8", Buffer.from(m.text)), part("text/html; charset=utf-8", Buffer.from(m.html))]);
   const content = !m.files.length ? body : multi("mixed", [body, ...m.files.map((f) => {
-    const name = `filename*=UTF-8''${encodeURIComponent(clean(f.name)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+    const coded = encodeURIComponent(clean(f.name)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    // A line has room for 998 characters, so a long name goes in numbered parts.
+    const name = coded.length < 700 ? `filename*=UTF-8''${coded}` : coded.match(/(?:%[0-9A-Fa-f]{2}|.){1,60}/g)!.map((x, i) => `filename*${i}*=${i ? "" : "UTF-8''"}${x}`).join(";\r\n ");
     return part(/^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : "application/octet-stream", f.content, [`Content-Disposition: attachment; ${name}`]);
   })]);
   const list = (l: Address[]) => l.map(address).join(",\r\n ");

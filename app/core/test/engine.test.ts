@@ -574,3 +574,55 @@ test("old to-dos get the deadline their mail names, once, and nothing else about
   await Bun.sleep(100);
   expect(asked.length).toBe(n);
 });
+
+const invitation = (n: number, o: { sequence?: number; method?: string; who?: string; uid?: string; subject?: string } = {}) => letter(n, {
+  from: `Ann <${o.who ?? "ann@example.org"}>`, subject: o.subject ?? `Invitation ${n}`, headers: "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=q",
+  body: `--q\nContent-Type: text/plain\n\nPlease come\n--q\nContent-Type: text/calendar; charset=utf-8; method=${o.method ?? "REQUEST"}\n\n${["BEGIN:VCALENDAR", `METHOD:${o.method ?? "REQUEST"}`, "BEGIN:VEVENT", `UID:${o.uid ?? "party"}`, `SEQUENCE:${o.sequence ?? 0}`, "DTSTART:20270105T113000Z", "DTEND:20270105T120000Z", "SUMMARY:Party",
+    `ORGANIZER:mailto:${o.who ?? "ann@example.org"}`, "ATTENDEE:mailto:Me@x.org", "END:VEVENT", "END:VCALENDAR"].join("\n")}\n--q--`,
+});
+
+test("tells what a mail invites to, and that a later mail changed it or called it off", async () => {
+  const { engine, account, server } = await setup({}, (m) => { m.add("INBOX", letter(1)); m.add("INBOX", invitation(2)); });
+  await engine.addAccount(account);
+  await until(() => inbox(engine).total === 2);
+  const one = () => inbox(engine).mails.find((m) => m.subject === "Invitation 2")!;
+  expect(inbox(engine).mails.filter((m) => m.invites).map((m) => m.subject)).toEqual(["Invitation 2"]);
+  expect((await engine.body({ id: one().id })).invite).toMatchObject({ title: "Party", me: "me@x.org", off: false, when: { start: Date.parse("2027-01-05T11:30:00Z") } });
+  expect((await engine.body({ id: one().id })).invite!.past).toBeUndefined();
+  // Somebody else with the same number says nothing about it.
+  server.add("INBOX", invitation(3, { sequence: 5, method: "CANCEL", who: "eve@example.org" }));
+  server.add("INBOX", invitation(4, { sequence: 5, method: "CANCEL", uid: "another" }));
+  await idle(engine);
+  expect((await engine.body({ id: one().id })).invite!.past).toBeUndefined();
+  server.add("INBOX", invitation(5, { sequence: 1 }));
+  await idle(engine);
+  expect((await engine.body({ id: one().id })).invite!.past).toBe("changed");
+  server.add("INBOX", invitation(6, { sequence: 2, method: "CANCEL" }));
+  await idle(engine);
+  expect((await engine.body({ id: one().id })).invite!.past).toBe("off");
+  const last = inbox(engine).mails.find((m) => m.subject === "Invitation 6")!;
+  expect((await engine.body({ id: last.id })).invite).toMatchObject({ off: true });
+});
+
+test("an invitation from before mailo knew of them is found when its mail is opened", async () => {
+  const { engine, account, store } = await setup({}, (m) => { m.add("INBOX", letter(1)); m.add("INBOX", invitation(2)); });
+  await engine.addAccount(account);
+  await until(() => inbox(engine).total === 2);
+  await idle(engine);
+  store.db.exec("UPDATE mails SET invite = NULL");
+  const [a, b] = ["Mail 1", "Invitation 2"].map((s) => inbox(engine).mails.find((m) => m.subject === s)!);
+  expect(b.invites).toBeUndefined();
+  expect((await engine.body({ id: a.id })).invite).toBeUndefined();
+  expect((await engine.body({ id: b.id })).invite?.title).toBe("Party");
+  expect(inbox(engine).mails.find((m) => m.id === b.id)!.invites).toBe(true);
+});
+
+test("a to-do keeps the hours in which it is to be done, apart from its deadline", async () => {
+  const { engine } = await setup(), at = { start: Date.UTC(2027, 0, 5, 15), end: Date.UTC(2027, 0, 5, 16) };
+  for (const { id } of engine.todos()) engine.removeTodo({ id });
+  const id = engine.addTodo({ text: "x", at })!;
+  engine.setTodo({ id, due: "2027-01-09" });
+  expect(engine.todos()).toMatchObject([{ id, at, due: "2027-01-09" }]);
+  engine.setTodo({ id, at: null });
+  expect(engine.todos()).toMatchObject([{ id, at: null, due: "2027-01-09" }]);
+});

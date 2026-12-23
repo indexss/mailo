@@ -36,7 +36,7 @@ export async function useServer(o: { dir: string; secrets: Secrets; store: Store
     try {
       o.store.db.query("VACUUM INTO ?").run(copy);
       const words: Record<string, string> = {};
-      for (const name of [...o.store.accounts().map((a) => a.email), "ai"]) { const v = await o.secrets.get(name); if (v !== null) words[name] = v; }
+      for (const name of [...o.store.accounts().map((a) => a.email), ...o.store.get<{ id: string }[]>("sources", []).map((s) => `calendar:${s.id}`), "ai"]) { const v = await o.secrets.get(name); if (v !== null) words[name] = v; }
       const form = new FormData();
       form.set("db", Bun.file(copy), "mail.sqlite");
       form.set("secrets", JSON.stringify(words));

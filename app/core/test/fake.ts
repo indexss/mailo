@@ -11,7 +11,7 @@ export type Options = { move?: boolean; idle?: boolean; gmail?: boolean; keepsSe
 const dir = mkdtempSync(join(tmpdir(), "mailo-test-"));
 Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")]);
 export const ca = readFileSync(join(dir, "cert.pem"), "utf8");
-const key = readFileSync(join(dir, "key.pem"), "utf8");
+export const key = readFileSync(join(dir, "key.pem"), "utf8");
 export const temporary = dir;
 
 export class FakeMail {

@@ -1,6 +1,6 @@
 // mailo without its windows: keeps the mail in step with the servers, asks the AI about new mail, and answers the interface.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "./agent";
@@ -9,15 +9,19 @@ import { image, logo } from "./avatars";
 import { darken } from "./dark";
 import { drawable } from "./icon";
 import { foreign, translate, translated } from "./translate";
-import { DEMO_WORDS, demoAgent, demoBriefing, demoCompose, demoQuestions, demoSignatures, demoThoughts } from "./demo";
-import { build, escapeHtml, hidden, parse, type Parsed } from "./mime";
+import { DEMO_WORDS, demoAgent, demoBriefing, demoCompose, demoQuestions, demoSignatures, demoThoughts, sampleShelf } from "./demo";
+import { maybe, plainUid } from "./invite";
+import { build, escapeHtml, hidden, parse, type Parsed, reachable } from "./mime";
 import { download, leaf } from "./files";
 import { signed, tidy } from "./signature";
 import type { Secrets } from "./secrets";
 import { alike, avatarOf, same, type AccountRow, type Find, type Found, type Row, type Spot, type Store, type Way } from "./store";
 import { relink } from "./links";
-import type { Signature, Account, Action, Address, Api, Arrival, Body, Briefing, Draft, Event, Folder, Idea, Known, Mark, Server, Past } from "./types";
-import { IMAP_OFF, NO_ORIGINAL, SIGN_IN_AGAIN, TOO_BIG, TWICE } from "./types";
+import type { Signature, Account, Action, Address, Api, Arrival, Body, Briefing, Calendar, Calendars, Dated, Day, Draft, Event, Folder, Idea, Invite, Known, Waiting, Mark, Server, Past, Made, OneCalendar, Planned, Undone } from "./types";
+import { CALENDAR_GONE, CALENDAR_HERE, CHANGED, DEALT_WITH, IMAP_OFF, NO_CALENDARS, NO_ORIGINAL, NOT_SENT, SIGN_IN_AGAIN, TOO_BIG, TWICE } from "./types";
+import { Agenda, meOf, type Owner, type Range, sightOf, speaksOf, wishOf } from "./agenda";
+import { Shelves } from "./shelves";
+import { dayName, heard } from "./saying";
 import { barred, kept as lasting, MICROSOFT, MOST, type Place as Microsoft, post, Tokens } from "./microsoft";
 import { HEAD, Imap, MailError, Smtp, type Fetched, type Query } from "./wire";
 
@@ -33,7 +37,17 @@ const called = (names: Names, f: Folder) => (f[0] === "/" ? f.slice(1) : names[f
 /** Whether an action marks a mail, and with what; everything else moves it. */
 const MARK = /^(?:un)?(read|star)$/;
 const DAY = 86_400_000;
-const WHOLE = 512 * 1024;
+type Owed = { made: Undone["made"] };
+/** How long the sent folder of a server may take to show a mail. */
+const LATE = 3 * 60_000;
+const UNKNOWN = "Whether this mail went out is not known yet";
+/** An address in the person's own words. Chinese may stand right against it; a letter such as "ü" belongs to it, and then it is not one that is known here. */
+const LETTER = "(?:(?![\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}])[\\p{L}\\p{M}])", INSIDE = "[\\w.!#$%&'*+\\/=?^`{|}~-]";
+const ADDRESS = new RegExp(`(?<!${INSIDE}|${LETTER})${INSIDE}+@[\\w-]+(?:\\.[\\w-]+)*\\.[a-z]{2,}(?![\\w@-]|${LETTER}|\\.[\\w\\p{L}\\p{M}-])`, "giu");const WHOLE = 512 * 1024;
+/** And of one that a search brings: the words are at the beginning, and the rest comes when it is opened. */
+const GLANCE = 128 * 1024;
+/** A connection only for searching. */
+type Finder = { imap: Imap; names: Names };
 const BATCH = 10;
 
 type Async<A> = { [K in keyof A]: A[K] extends (p: infer P) => infer R ? (p: P) => R | Promise<R> : never };
@@ -51,6 +65,14 @@ const isThis = (m: Row, f: Fetched) => !!f.raw && alike(m, parse(f.raw)) && (!!m
 
 const print = (key: string) => createHash("sha256").update(key).digest("hex");
 
+/** Servers send colors meant for dark letters on them, Google's are pale: the same hue, to be seen on white and under a white tick. */
+export function strong(color: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255), top = Math.max(r, g, b), low = Math.min(r, g, b), light = (top + low) / 2;
+  if (light <= 0.65) return color;
+  const deep = 0.5, spread = top - low, full = spread / (1 - Math.abs(2 * light - 1) || 1), c = (1 - Math.abs(2 * deep - 1)) * full;
+  return `#${[r, g, b].map((x) => Math.round((deep - c / 2 + (spread ? (x - low) / spread : 0.5) * c) * 255).toString(16).padStart(2, "0")).join("")}`;
+}
+
 export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServer" | "leaveServer">> {
   private links = new Map<string, Link>();
   private watches = new Map<string, Watch>();
@@ -66,15 +88,22 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   private shown = new Set<string>();
   private composing: { key: string | symbol; done: Promise<Briefing[]> } | null = null;
   private agent: Agent;
+  private agenda: Agenda;
+  private shelves: Shelves;
   private tokens: Tokens;
 
-  constructor(private store: Store, private secrets: Secrets, private emit: (e: Event) => void, private options: { ca?: string; downloads?: string; outbox?: string; idle?: number; release?: number; patience?: number; microsoft?: Microsoft } = {}) {
+  constructor(private store: Store, private secrets: Secrets, private emit: (e: Event) => void, private options: { ca?: string; downloads?: string; outbox?: string; late?: number; idle?: number; release?: number; patience?: number; /** Writes down how long things took, never what they were about. */ note?: (line: string) => void; /** Where the calendars of an address are; for the tests. */ dav?: (email: string) => string | undefined; microsoft?: Microsoft } = {}) {
     this.tokens = new Tokens(options.microsoft ?? MICROSOFT, secrets);
+    this.agenda = new Agenda(store, (o, r) => this.look(o, r), (o) => this.shelves.busy(o.as), () => this.emit({ event: "agenda" }));
+    this.shelves = new Shelves(store, secrets, () => this.agenda, { ca: options.ca, server: options.dav, zone: () => this.zone, password: (email) => this.password(this.account(email)) });
     this.agent = new Agent(this, store, emit, () => this.service(), () => (this.demo ? demoAgent(store) : null));
+    this.redeem();
     for (const { mail, ...at } of store.moves()) this.moving.set(mail, { ...at, tries: 0, rest: 0, waiting: 0, asked: [], last: {} });
   }
   /** Reports something to the window. */
   tell(e: Event) { this.emit(e); }
+  /** Writes down how long something took. */
+  note(line: string) { this.options.note?.(line); }
 
   // ---- connections
 
@@ -175,6 +204,8 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
             if (!this.store.start(a.email) && this.watches.get(a.email) === w) this.store.setStart(a.email);
             l.push = w.imap.pushes && !w.silent;
             this.status(l, "ok");
+            // What was cut off when mailo ended.
+            if (first) void this.pickUp(a.email).catch(() => {});
             for (const f of asked.splice(0)) f();
             // The server is there again: what could not be moved without it is moved now.
             if (!l.imap?.open && [...this.moving].some(([id, p]) => p.account === a.email && this.store.going(id))) void this.on(a, async () => {}).catch(() => {});
@@ -237,6 +268,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     w.highest = Math.max(w.highest, ...got.map((f) => f.uid));
   }
   wake({ lost }: { lost: boolean }) {
+    if (lost) this.shelves.check(true);
     for (const w of this.watches.values()) {
       // After sleep or on another network the old connections are dead without knowing it.
       if (lost) w.imap?.close(); else w.imap?.stir();
@@ -249,6 +281,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
 
   async sync({ folders, account }: { folders?: Folder[]; account?: string } = {}) {
     if (this.closed) return null;
+    this.shelves.check();
     const some = folders ?? FIVE;
     await Promise.all(this.store.accounts().filter((a) => a.kind === "imap" && (!account || a.email === account)).map(async (a) => {
       const l = this.link(a.email);
@@ -363,14 +396,14 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     return { list: there.sort((x, y) => +(y.date === m.date) - +(x.date === m.date)).map((f) => f.uid), sure };
   }
   /** `tell`: whether the user hears of what is new and unread among it. */
-  private keep(a: AccountRow, folder: Folder, got: Fetched[], tell = false) {
+  private keep(a: AccountRow, folder: Folder, got: Fetched[], tell = false, most = WHOLE) {
     if (!got.length || !this.store.accounts().some((x) => x.email === a.email)) return;
     const news: number[] = [];
     this.store.db.transaction(() => {
       for (const f of got) {
         if (!f.raw || this.store.db.query("SELECT 1 FROM mails WHERE account = ? AND folder = ? AND uid = ?").get(a.email, folder, f.uid)) continue;
         const m = readable(f.raw);
-        const { id, fresh } = this.store.add(a.email, folder, f.uid, m, { unread: !f.flags.includes("\\seen"), starred: f.flags.includes("\\flagged"), verified: verified(m, a), partial: f.size > WHOLE, date: f.date });
+        const { id, fresh } = this.store.add(a.email, folder, f.uid, m, { unread: !f.flags.includes("\\seen"), starred: f.flags.includes("\\flagged"), verified: verified(m, a), partial: f.size > most, date: f.date });
         const row = fresh && tell && !f.flags.includes("\\seen") && this.store.mail(id);
         // What was only moved back to the inbox is no news.
         if (row && row.date > Date.now() - 86_400_000) news.push(id);
@@ -380,6 +413,202 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     if (news.length) void this.announce(news);
     if (folder === "inbox") void this.read();
   }
+
+  // ---- calendars
+
+  /** Asks for the events between two times. */
+  private async look({ account, as }: Owner, r: Range) {
+    const o = { account, as };
+    try { await this.shelves.refresh(o.as, r); } finally { setTimeout(() => { if (!this.closed && this.shelves.source(o.as)) this.agenda.next(o); }, 0); }
+  }
+  day({ mail, ahead }: { mail: number; ahead: number }): Day | null {
+    const m = this.need(mail);
+    if (!m.invite) return null;
+    const i = JSON.parse(m.invite) as Invite, all = this.everyone().filter((x) => meOf(x)), here = all.filter((o) => o.account === m.account), names = i.invited.map((x) => x.email.toLowerCase());
+    if (i.off) return null;
+    // The calendar of the address that is invited, else any there is.
+    const o = all.find((x) => x.account === m.account && names.includes(meOf(x)!)) ?? all.find((x) => names.includes(meOf(x)!)) ?? here[0] ?? all[0];
+    return o ? this.agenda.day(o, i, names.includes(meOf(o)!) || this.demo ? meOf(o) : undefined, ahead * 60_000, this.everyone().map((x) => ({ o: x, hide: this.hidden(x) })), this.fromHost(i, m) || this.demo) : null;
+  }
+  /** Whether an invitation surely comes from the one who invites. */
+  private fromHost(i: Invite, m: { email: string; verified: number | null }) { return !!m.verified && m.email.toLowerCase() === i.organizer?.email.toLowerCase(); }
+  /** The mails that invite to something, and the newest of them that speaks of an event. */
+  private get inviting() { const l = this.store.accounts().flatMap((a) => this.store.invitedTo(a.email)).map((x) => ({ ...x, sure: this.fromHost(x.invite, x) || this.demo })), by = Map.groupBy(l, (x) => plainUid(x.invite.uid)); return (h: Pick<Happening, "uid" | "organizer" | "title" | "when" | "series">) => by.get(h.uid)?.findLast((x) => speaksOf(x.invite, h, x.sure))?.mail; }
+  waiting(): Waiting[] {
+    const mailOf = this.inviting;
+    return this.everyone().flatMap((o) => this.agenda.open(o).filter((h) => !mailOf(h)).map(({ id, calendar, title, when, where, organizer, web, series }) => ({ id, calendar, title, when, where, organizer, web, series, of: o.as, sight: sightOf({ title, when, organizer }) })));
+  }
+  calendar({ from, to, quiet }: { from: number; to: number; quiet?: boolean }): Calendar {
+    if (!quiet) this.shelves.glance();
+    const mailOf = this.inviting;
+    const all = this.everyone().map((o) => ({ o, ...this.agenda.between(o, { from, to }, quiet, this.hidden(o)) }));
+    const events = all.flatMap(({ o, events }) => events.map((h): Dated => { const mail = h.uid ? mailOf(h) : undefined; return { ...h, account: o.account, of: o.as, ...(mail ? { mail } : {}) }; }));
+    // The same event in two calendars is one: the one that can be answered.
+    const best = new Map<string, Dated>(), key = (e: Dated) => `${e.uid || e.id}|${JSON.stringify(e.when)}`;
+    for (const e of events) { const b = best.get(key(e)); if (!b || (!b.may && e.may)) best.set(key(e), e); }
+    return {
+      events: events.filter((e) => best.get(key(e)) === e),
+      sure: all.every((x) => x.sure), at: !all.length || all.some((x) => x.at === null) ? null : Math.min(...all.map((x) => x.at!)), asking: all.some((x) => x.asking),
+    };
+  }
+  // An event in the person's own words
+  get hasCalendar() { return this.everyone().length > 0; }
+  /** Where new events go. */
+  get calendarOf(): OneCalendar | undefined { return this.calendars().list.find((c) => c.into); }
+  /** What a time would meet in all calendars that are shown. */
+  wouldMeet(when: Made["when"]) { const seen = new Set<string>(); return this.everyone().flatMap((o) => this.agenda.meets(o, when, this.hidden(o))).filter((x) => { const k = `${x.title}|${x.minutes}`; return !seen.has(k) && !!seen.add(k); }).sort((a, b) => b.minutes - a.minutes); }
+  private everyone(): Owner[] { return this.shelves.owners(); }
+  private get looks() { return this.store.get<Record<string, Looks>>("shelf", {}); }
+  private hidden(o: Owner) { return new Set(Object.entries(this.looks).flatMap(([k, l]) => (l.hidden && k.startsWith(`${o.as}#`) ? [k.slice(o.as.length + 1)] : []))); }
+  calendars(): Calendars {
+    const looks = this.looks;
+    const raw: (Omit<OneCalendar, "color" | "hidden" | "into"> & { own?: string })[] = this.shelves.sources().flatMap((s) => s.shelves.map((c) => ({ of: s.id, id: c.id, name: c.name, whose: s.whose, may: c.may, kind: s.kind === "web" ? "web" as const : "account" as const, at: this.agenda.read({ account: "", as: s.id }), own: c.color && strong(c.color), ...(s.error ? { error: s.error } : {}) })));
+    // One without a color of its own gets one nobody has, and keeps it.
+    const taken = raw.flatMap((c) => looks[`${c.of}#${c.id}`]?.color ?? looks[`${c.of}#${c.id}`]?.given ?? c.own ?? []);
+    let gave = false;
+    const colored = raw.map(({ own, ...c }) => {
+      const k = `${c.of}#${c.id}`, l = looks[k];
+      let color = l?.color ?? own ?? l?.given;
+      if (!color) { color = SHELVES.find((x) => !taken.includes(x)) ?? SHELVES[taken.length % SHELVES.length]; taken.push(color); looks[k] = { ...l, given: color }; gave = true; }
+      return { ...c, name: l?.name || c.name || c.whose, color, hidden: !!l?.hidden };
+    });
+    if (gave) this.store.set("shelf", looks);
+    const wish = this.store.get("into", ""), into = colored.find((c) => c.may && `${c.of}#${c.id}` === wish) ?? colored.find((c) => c.may && !c.hidden) ?? colored.find((c) => c.may);
+    const homes = this.shelves.sources().filter((s) => s.kind === "dav").map((s) => { const page = this.shelves.page(s); return { of: s.id, whose: s.whose, ...(page ? { page } : {}) }; });
+    return { list: colored.map((c) => ({ ...c, into: c === into })), offers: this.shelves.offers(this.store.accounts()), homes, undone: this.undone };
+  }
+  async addCalendar(p: Parameters<Api["addCalendar"]>[0]) {
+    const box = p.email ? this.account(p.email) : undefined;
+    let s;
+    if (this.demo) s = this.shelves.addSample(p.url ? { kind: "web", whose: "calendar.example.org", shelves: [{ id: "", name: p.name?.trim() || "Holidays", may: false }] } : { kind: "dav", ...(box ? { account: box.email } : {}), whose: box?.email ?? p.user ?? "", shelves: [{ id: "personal", name: "Personal", color: "#0a84ff", may: true }, { id: "family", name: "Family", color: "#34c759", may: true }] }, sampleShelf(!!p.url, box?.email));
+    else if (p.url) s = await this.shelves.addPublished({ url: p.url, name: p.name });
+    else if (box) { if (box.microsoft) throw new MailError(NO_CALENDARS, "refused"); s = await this.shelves.addAccount({ account: box, user: box.email, password: await this.password(box), name: box.name, server: p.server }); }
+    else if (p.user && p.password) s = await this.shelves.addAccount({ user: p.user, password: p.password, server: p.server, name: p.name?.trim() || p.user });
+    else throw new Error("Give email, user and password, or url");
+    if (s.kind === "dav") this.agenda.poll({ account: s.account ?? "", as: s.id });
+    this.emit({ event: "calendars" });
+    this.emit({ event: "agenda" });
+    return { of: s.id, names: s.shelves.map((x) => x.name) };
+  }
+  async makeCalendar({ of, name, color }: Parameters<Api["makeCalendar"]>[0]) {
+    const called = name.replace(/\s+/g, " ").trim().slice(0, 100);
+    if (!called) throw new Error("A calendar needs a name");
+    if (color !== undefined && !/^#[\da-f]{6}$/i.test(color)) throw new Error("A color looks like #34c759");
+    if (this.calendars().list.some((c) => c.of === of && c.name.toLowerCase() === called.toLowerCase())) throw new MailError(CALENDAR_HERE, "refused");
+    await this.shelves.make(of, called, color);
+    this.emit({ event: "shelved", ok: true, name: called });
+    this.emit({ event: "calendars" });
+    return null;
+  }
+  setCalendar({ of, id, name, color, hidden, into }: Parameters<Api["setCalendar"]>[0]) {
+    const c = this.calendars().list.find((x) => x.of === of && x.id === id), k = `${of}#${id}`;
+    if (!c) throw new Error("This calendar is not here any more");
+    if (color !== undefined && !/^#[\da-f]{6}$/i.test(color)) throw new Error("A color looks like #34c759");
+    if (into && !c.may) throw new Error("Nothing can be put into this calendar");
+    this.store.set("shelf", { ...this.looks, [k]: { ...this.looks[k], ...(name === undefined ? {} : { name: name.replace(/\s+/g, " ").trim().slice(0, 100) }), ...(color === undefined ? {} : { color }), ...(hidden === undefined ? {} : { hidden }) } });
+    if (into) this.store.set("into", k);
+    this.emit({ event: "calendars" });
+    this.emit({ event: "agenda" });
+    return null;
+  }
+  async removeCalendar({ of }: { of: string }) {
+    if (!this.shelves.source(of)) throw new Error("This calendar is not here any more");
+    await this.shelves.remove(of);
+    this.store.set("shelf", Object.fromEntries(Object.entries(this.looks).filter(([k]) => !k.startsWith(`${of}#`))));
+    this.emit({ event: "calendars" });
+    this.emit({ event: "agenda" });
+    return null;
+  }
+  private get zone() { return this.store.get<string>("zone", "") || Intl.DateTimeFormat().resolvedOptions().timeZone; }
+  async planEvent({ text, quick, slot, hold }: Parameters<Api["planEvent"]>[0]): Promise<Planned | null> {
+    const c = this.calendarOf, o = this.everyone().find((x) => x.as === c?.of), said = text.trim().slice(0, 1000);
+    if (!said && !slot) return null;
+    const h = heard(said, new Date(), slot), emails = (said.match(ADDRESS) ?? []).map((x) => x.toLowerCase());
+    let p: { title: string; when: Made["when"]; where: string; people: { name: string; email: string }[] } | null = h && { title: h.rest.replace(new RegExp(`(?:邀请|和|跟|与|\\b(?:invite|with|and)\\b)?\\s*${ADDRESS.source}`, "giu"), "").trim() || said, when: h.when, where: "", people: emails.map((email) => ({ name: "", email })) };
+    const s = quick || !said || this.demo ? null : await this.service();
+    if (s) {
+      try { p = (await ai.event(s, { text: said, now: new Date(), zone: this.zone, slot })) ?? p; }
+      // The rules have understood enough to go on with.
+      catch (e) { if (!p) throw e; }
+    }
+    if (!p) return null;
+    if (slot && hold) p = { ...p, when: slot };
+    // What looks like an address and is none that mail can go to is shown as not understood, never as the part of it that is one.
+    const people: Address[] = [], unclear: Planned["unclear"] = [...new Set(said.replace(ADDRESS, " ").match(/[^\s,;，；、。<>（）]+@[^\s,;，；、。<>（）]*\.[^\s,;，；、。<>（）]+/gu) ?? [])].map((name) => ({ name, maybe: [] }));
+    for (const { name, email } of p.people) {
+      // An address counts only if the person wrote it themselves.
+      if (email && emails.includes(email.toLowerCase())) { people.push({ name, email: email.toLowerCase() }); continue; }
+      if (!name) continue;
+      const maybe = this.store.contacts(name).filter((x) => !o || (x.email !== meOf(o) && x.email !== o.account));
+      // One and only one goes by it: that is who is meant.
+      if (maybe.length === 1) people.push(maybe[0]); else if (!unclear.some((x) => x.name === name)) unclear.push({ name, maybe });
+    }
+    const once = people.filter((x, i) => people.findIndex((y) => y.email === x.email) === i);
+    return { of: o?.as ?? "", calendar: c?.id ?? "", title: p.title, when: p.when, where: p.where, people: once, unclear, clash: this.wouldMeet(p.when), past: "day" in p.when ? p.when.until <= dayName(new Date()) : p.when.end <= Date.now() };
+  }
+  async createEvent({ of, calendar, undone, ...m }: Parameters<Api["createEvent"]>[0]) {
+    const o = this.everyone().find((x) => x.as === of), title = m.title.replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!o) throw new Error("No calendar is connected");
+    const sound = "day" in m.when ? /^\d{4}-\d\d-\d\d$/.test(m.when.day) && /^\d{4}-\d\d-\d\d$/.test(m.when.until) && m.when.day < m.when.until : m.when.start < m.when.end;
+    if (!title || !sound) throw new Error("An event needs a title, a beginning and an end");
+    for (const p of m.people) if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(p.email) || !reachable(p.email)) throw new MailError(`Not a mail address: ${p.email}`, "refused");
+    const made: Made = { title, when: m.when, where: m.where.trim().slice(0, 300), people: m.people };
+    // Tried again or let go in another window.
+    if (undone && (this.claimed.has(undone) || !this.undone.some((x) => x.id === undone))) throw new MailError(DEALT_WITH, "refused");
+    if (undone) this.claimed.add(undone);
+    // Should mailo end on the way, it is this version that is offered again.
+    if (undone) this.store.set("undone", this.undone.map((x) => (x.id === undone ? { ...x, made: { ...made, of, calendar } } : x)));
+    // Only once it is there is it offered no more.
+    const settled = () => this.forgetMade((x, id) => id === undone || (x.of === of && (x.calendar || "") === (calendar || "") && wishOf(x) === wishOf(made)));
+    try {
+      const into = this.shelves.source(of)!.shelves, shelf = into.find((x) => x.id === calendar) ?? (calendar ? undefined : into.find((x) => x.may));
+      // Pressed twice.
+      const same = `${of}|${shelf?.id}|${wishOf(made)}`;
+      const going = this.placing.get(same);
+      if (going) { await going; return null; }
+      const now = this.shelves.create(of, shelf?.id ?? "", made, settled);
+      this.placing.set(same, now);
+      // One that failed can be tried again at once.
+      try { await now; } catch (e) { this.placing.delete(same); throw e; }
+      setTimeout(() => this.placing.delete(same), 1000).unref?.();
+      settled();
+      this.emit({ event: "created", ok: true, made: { ...made, of, calendar: shelf!.id } });
+    } finally { if (undone) this.claimed.delete(undone); }
+    return null;
+  }
+  private claimed = new Set<string>();
+  private placing = new Map<string, Promise<unknown>>();
+  /** Events that did not get into a calendar: kept until the person has tried again or let them go. */
+  private get undone() { return this.store.get<Undone[]>("undone", []); }
+  private forgetMade(is: (m: Undone["made"], id: string) => boolean) { const l = this.undone, left = l.filter((x) => !is(x.made, x.id)); if (left.length < l.length) { this.store.set("undone", left); this.emit({ event: "calendars" }); } }
+  /** What the person agreed to is written down along with their yes. Should mailo stop before it has begun, it is offered again after. */
+  owe(w: Owed): () => void { const key = `owed:${randomUUID()}`; this.store.set(key, w); return () => this.store.drop(key); }
+  private redeem() {
+    for (const [key, w] of this.store.under<Owed>("owed:")) {
+      this.store.drop(key);
+      const { of, calendar, ...made } = w.made;
+      const begun = this.undone.some((x) => x.made.of === of && (x.made.calendar || "") === (calendar || "") && wishOf(x.made) === wishOf(made)) || (calendar && this.shelves.source(of) && this.shelves.placed(of, calendar, made));
+      if (!begun) this.store.set("undone", [...this.undone, { id: randomUUID(), made: w.made, reason: "" }]);
+    }
+  }
+  forgetEvent({ id }: { id: string }) { this.forgetMade((_, x) => x === id); return null; }
+  notMade(made: Undone["made"], reason: string) {
+    this.store.set("undone", [...this.undone, { id: randomUUID(), made, reason }]);
+    this.emit({ event: "created", ok: false, made, ...(reason ? { reason } : {}) });
+    this.emit({ event: "calendars" });
+  }
+  async respond({ of, event, calendar, answer, sight }: Parameters<Api["respond"]>[0]) {
+    const o = this.everyone().find((x) => x.as === of), h = o && this.agenda.event(o, event, calendar, this.hidden(o));
+    if (!o || !h || !["accepted", "declined", "tentative"].includes(answer) || h.off || h.mine || h.series || h.answer === "own") throw new Error("This invitation cannot be answered here");
+    // It is so already: said twice, the organizer would hear of it twice.
+    if (h.answer === answer) { this.emit({ event: "agenda" }); return null; }
+    // Moved, or another one by now: it is answered as it was seen, or not at all.
+    if (sight !== undefined && sight !== sightOf(h)) throw new MailError(CHANGED, "refused");
+    await this.shelves.respond(of, h, answer);
+    this.emit({ event: "responded", ok: true, answer, title: h.title });
+    return null;
+  }
+
   /** Mail the user is to hear of as soon as the AI has read it: its title and summary say more than the sender's. */
   private unannounced = new Map<number, ReturnType<typeof setTimeout>>();
   private async announce(ids: number[]) {
@@ -406,63 +635,106 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
 
   // ---- finding what is only on the servers
 
-  /** Fetches mail that fits from the servers, beyond the newest that this computer keeps, and names the mailboxes it did not get through in `ms`. It has a connection of its own, which is cut when the time is up: nothing else asked of the server has to wait for it, and nothing goes on unseen. */
+  /** Fetches mail that fits from the servers, beyond the newest that this computer keeps, and names the mailboxes it did not get through in `ms`. It has connections of its own, which are cut when the time is up: nothing else asked of the server has to wait for it, and nothing goes on unseen. */
   async bring(accounts: string[], q: Find, want: number, folders: Folder[] = ["inbox", "sent", "archive"], ms = 15_000, signal?: AbortSignal): Promise<string[]> {
-    const all = this.store.accounts().filter((a) => a.kind === "imap" && accounts.includes(a.email));
-    const said = await Promise.all(all.map(async (a) => {
-      const had = this.finders.get(a.email);
-      this.finders.delete(a.email);
-      if (had) clearTimeout(had.rest);
-      let imap = had?.imap.open ? had.imap : null, names: Names = had?.names ?? {}, over = false;
-      let cut = () => {};
-      const end = new Promise<never>((_, no) => { cut = () => { over = true; imap?.close(); no(new Error("The time is up")); }; });
+    const all = this.store.accounts().filter((a) => a.kind === "imap" && accounts.includes(a.email)), began = Date.now(), took: string[] = [];
+    const said = await Promise.all(all.map(async (a, n) => {
+      // A mailbox that lets nobody in at present is not knocked at for every question.
+      if (this.barredUntil(a.email) > Date.now()) { took.push(`mailbox ${n + 1} lets nobody in`); return a.email; }
+      const held = new Set<Finder>();
+      let over = false, cut = () => {};
+      const end = new Promise<never>((_, no) => { cut = () => { over = true; for (const f of held) f.imap.close(); no(new Error("The time is up")); }; });
       const timer = setTimeout(cut, ms);
       signal?.addEventListener("abort", cut, { once: true });
       if (signal?.aborted) cut();
+      const using = async <T>(work: (f: Finder) => Promise<T>): Promise<T | undefined> => {
+        if (over) return;
+        const f = await this.borrow(a);
+        if (over) f.imap.close(); else held.add(f);
+        try { return over ? undefined : await work(f); } finally { held.delete(f); this.giveBack(a.email, f); }
+      };
+      const part = async (folder: Folder, others: Promise<unknown>[]) => {
+        const at = Date.now();
+        let uids: number[] = [];
+        await using(async (f) => {
+          uids = (await this.seekFrom(a, f, folder, q)).sort((x, y) => y - x).slice(0, want);
+          if (folder !== "archive") await this.take(a, f.imap, folder, uids, GLANCE);
+        });
+        // The archive of Gmail holds everything once more: what the other folders bring is waited for, so that it does not come twice.
+        if (folder === "archive" && uids.length) { await Promise.all(others); await using(async (f) => { await this.open(a, f.imap, folder, called(f.names, folder)!); await this.take(a, f.imap, folder, uids, GLANCE); }); }
+        took.push(`mailbox ${n + 1} ${folder[0] === "/" ? "own folder" : folder} ${Date.now() - at} ms, ${uids.length}`);
+      };
       try {
-        await Promise.race([end, (async () => {
-          if (!imap) {
-            const fresh = await this.enter(a);
-            if (over || this.closed) { fresh.close(); return; }
-            imap = fresh;
-            names = await this.know(a.email, imap);
-          }
-          for (const f of folders) await this.bringFrom(a, imap, f, called(names, f), q, want);
-        })()]);
-        const kept = imap as Imap | null;
-        // Questions come in rows: the next one saves the login.
-        if (kept?.open && !this.closed && this.store.accounts().some((x) => x.email === a.email)) {
-          const rest = setTimeout(() => this.dropFinder(a.email), 60_000);
-          rest.unref?.();
-          this.dropFinder(a.email);
-          this.finders.set(a.email, { imap: kept, names, rest });
-        } else kept?.close();
+        const others = folders.filter((f) => f !== "archive").map((f) => part(f, []));
+        await Promise.race([end, Promise.all([...others, ...folders.filter((f) => f === "archive").map((f) => part(f, others))])]);
         return null;
-      } catch { (imap as Imap | null)?.close(); return a.email; }
+      } catch (e) {
+        cut();
+        if (e instanceof MailError && (e.kind === "login" || e.kind === "locked")) this.barredAt.set(a.email, Date.now() + 10 * 60_000);
+        took.push(`mailbox ${n + 1} gave up after ${Date.now() - began} ms`);
+        return a.email;
+      }
       finally { clearTimeout(timer); signal?.removeEventListener("abort", cut); }
     }));
+    this.options.note?.(`servers searched in ${Date.now() - began} ms: ${took.join("; ")}`);
     return said.filter((e) => e !== null);
   }
-  private finders = new Map<string, { imap: Imap; names: Names; rest: ReturnType<typeof setTimeout> }>();
-  private dropFinder(email: string) {
-    const f = this.finders.get(email);
-    if (!f) return;
-    clearTimeout(f.rest);
-    f.imap.close();
-    this.finders.delete(email);
+  private barredAt = new Map<string, number>();
+  private barredUntil(email: string) { return this.barredAt.get(email) ?? 0; }
+  /** The connections for searching, a few for each mailbox. Questions come in rows, and the next one saves the login. */
+  private finders = new Map<string, { n: number; most: number; names: Names | null; free: Finder[]; queue: (() => void)[]; rest?: ReturnType<typeof setTimeout> }>();
+  private async borrow(a: AccountRow): Promise<Finder> {
+    let d = this.finders.get(a.email);
+    if (!d) this.finders.set(a.email, (d = { n: 0, most: 1, names: null, free: [], queue: [] }));
+    clearTimeout(d.rest);
+    for (;;) {
+      const f = d.free.pop();
+      if (f?.imap.open) return f;
+      if (f) { d.n--; continue; }
+      if (d.n < d.most) {
+        d.n++;
+        try {
+          const imap = await this.enter(a);
+          d.names ??= await this.know(a.email, imap);
+          // Gmail lets fifteen in at once, others fewer.
+          d.most = imap.gmail ? 3 : 2;
+          for (const w of d.queue.splice(0)) w();
+          this.barredAt.delete(a.email);
+          return { imap, names: d.names };
+        } catch (e) { d.n--; d.queue.shift()?.(); throw e; }
+      }
+      await new Promise<void>((r) => d!.queue.push(r));
+    }
   }
-  private async bringFrom(a: AccountRow, imap: Imap, folder: Folder, name: string | undefined, q: Query, want: number) {
-    if (!name) return;
+  private giveBack(email: string, f: Finder) {
+    const d = this.finders.get(email);
+    if (!d || this.closed || !this.store.accounts().some((x) => x.email === email)) { f.imap.close(); return; }
+    if (f.imap.open) d.free.push(f); else d.n--;
+    d.queue.shift()?.();
+    clearTimeout(d.rest);
+    if (d.free.length === d.n) { d.rest = setTimeout(() => this.dropFinder(email), 4 * 60_000); d.rest.unref?.(); }
+  }
+  private dropFinder(email: string) {
+    const d = this.finders.get(email);
+    this.barredAt.delete(email);
+    if (!d) return;
+    clearTimeout(d.rest);
+    for (const f of d.free) f.imap.close();
+    this.finders.delete(email);
+    for (const w of d.queue.splice(0)) w();
+  }
+  private async seekFrom(a: AccountRow, { imap, names }: Finder, folder: Folder, q: Query): Promise<number[]> {
+    const name = called(names, folder);
+    if (!name) return [];
     const { exists } = await this.open(a, imap, folder, name);
-    if (!exists) return;
+    if (!exists) return [];
     let refused = false;
-    let uids = await imap.search(q).catch((e) => { if (e instanceof MailError && e.kind === "refused") { refused = true; return []; } throw e; });
+    const uids = await imap.search(q).catch((e) => { if (e instanceof MailError && e.kind === "refused") { refused = true; return []; } throw e; });
     // Some servers cannot search in Chinese, or say they found nothing: then the newest letterheads are looked through here. Gmail knows its own mail.
-    if (!uids.length && (refused || !imap.gmail) && (q.words?.length || q.from || q.with)) uids = await this.leaf(imap, exists, q);
-    await this.take(a, imap, folder, uids.sort((x, y) => y - x).slice(0, want));
+    return !uids.length && (refused || !imap.gmail) && (q.words?.length || q.from || q.with) ? this.leaf(a.email, imap, exists, q) : uids;
   }
   /** Fetches those of these mails of the selected folder that are not here yet. */
-  private async take(a: AccountRow, imap: Imap, folder: Folder, uids: number[]) {
+  private async take(a: AccountRow, imap: Imap, folder: Folder, uids: number[], most = WHOLE) {
     const db = this.store.db;
     const have = new Set(db.query<{ uid: number }, [string, string]>("SELECT uid FROM mails WHERE account = ? AND folder = ? AND uid IS NOT NULL").all(a.email, folder).map((m) => m.uid));
     // Mail on its way elsewhere is still in this folder on the server.
@@ -474,17 +746,24 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       const known = new Set(heads.filter((h) => { const id = h.raw?.toString("latin1").match(/<[^>]+>/)?.[0]; return id && db.query("SELECT 1 FROM mails WHERE account = ? AND msgid = ? AND folder <> 'trash' AND folder NOT LIKE '/%' AND NOT (folder = 'archive' AND uid < 0)").get(a.email, id); }).map((h) => h.uid));
       fresh = fresh.filter((u) => !known.has(u));
     }
-    for (let i = 0; i < fresh.length; i += 25) this.keep(a, folder, await imap.fetch(fresh.slice(i, i + 25).join(","), `UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[]<0.${WHOLE}>`, true));
+    for (let i = 0; i < fresh.length; i += 25) this.keep(a, folder, await imap.fetch(fresh.slice(i, i + 25).join(","), `UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[]<0.${most}>`, true), false, most);
   }
-  private async leaf(imap: Imap, exists: number, q: Query): Promise<number[]> {
-    const heads = await imap.fetch(`${Math.max(1, exists - 999)}:*`, "UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE)]", false);
+  /** The newest letterheads of the folders that were looked through, for as long as nothing came or went there. */
+  private heads = new Map<string, { key: string; at: number; heads: { uid: number; from: string; people: string; subject: string; date: number }[] }>();
+  private async leaf(email: string, imap: Imap, exists: number, q: Query): Promise<number[]> {
+    const place = `${email} ${imap.selected?.name}`, key = `${imap.selected?.validity} ${exists}`, had = this.heads.get(place);
+    let heads = had?.key === key && Date.now() - had.at < 10 * 60_000 ? had.heads : null;
+    if (!heads) {
+      heads = (await imap.fetch(`${Math.max(1, exists - 999)}:*`, "UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE)]", false)).flatMap((h) => {
+        if (!h.raw) return [];
+        const m = parse(h.raw), from = `${m.from.name} ${m.from.email}`;
+        return [{ uid: h.uid, from, people: [from, ...[...m.to, ...m.cc].map((x) => `${x.name} ${x.email}`)].join(" "), subject: m.subject, date: h.date ?? m.date }];
+      });
+      for (const [k, l] of this.heads) if (Date.now() - l.at > 10 * 60_000) this.heads.delete(k);
+      this.heads.set(place, { key, at: Date.now(), heads });
+    }
     const has = (where: string, what: string) => where.toLowerCase().includes(what.trim().toLowerCase());
-    return heads.flatMap((h) => {
-      if (!h.raw) return [];
-      const m = parse(h.raw), from = `${m.from.name} ${m.from.email}`, date = h.date ?? m.date;
-      const people = [from, ...[...m.to, ...m.cc].map((x) => `${x.name} ${x.email}`)].join(" ");
-      return (!q.from || has(from, q.from)) && (!q.with || has(people, q.with)) && (!q.since || date >= q.since) && (!q.until || date < q.until) && (!q.words?.length || q.words.some((w) => has(`${m.subject} ${from}`, w))) ? [h.uid] : [];
-    });
+    return heads.filter((h) => (!q.from || has(h.from, q.from)) && (!q.with || has(h.people, q.with)) && (!q.since || h.date >= q.since) && (!q.until || h.date < q.until) && (!q.words?.length || q.words.some((w) => has(`${h.subject} ${h.from}`, w)))).map((h) => h.uid);
   }
   /** Which of these mails are about what the user means. */
   async fitting(meaning: string, mails: { id: number; from: string; date: string; subject: string; text: string }[], signal?: AbortSignal): Promise<Set<number>> {
@@ -580,7 +859,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   private async readOne(s: ai.Service, m: Row, words = false) {
     const language = this.store.language;
     try {
-      const { labels, star, ...d } = await ai.digest(s, { from: `${m.sender} <${m.email}>`, to: (JSON.parse(m.to_json) as { email: string }[]).map((t) => t.email).slice(0, 10).join(", "), subject: m.subject, date: m.date, text: m.text, verified: m.verified === null ? null : !!m.verified }, { rules: this.store.rules, labels: this.store.taught(), language, known: { notes: this.notes, habits: this.store.habits(m.email) } });
+      const { labels, star, ...d } = await ai.digest(s, { from: `${m.sender} <${m.email}>`, to: (JSON.parse(m.to_json) as { email: string }[]).map((t) => t.email).slice(0, 10).join(", "), subject: m.subject, date: m.date, text: m.text, verified: m.verified === null ? null : !!m.verified, ...(m.invite && this.everyone().some((o) => !!meOf(o) && m.invite!.toLowerCase().includes(`"${meOf(o)}"`)) ? { invitation: true as const } : {}) }, { rules: this.store.rules, labels: this.store.taught(), language, known: { notes: this.notes, habits: this.store.habits(m.email) } });
       this.restFor = 5 * 60_000;
       if (words) { this.store.reword(m.id, language, d); return; }
       this.store.saveDigest(m.id, language, d);
@@ -727,7 +1006,8 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     this.links.get(email)?.imap?.close();
     this.links.delete(email);
     this.dropFinder(email);
-    this.store.saveAccount({ signature: this.store.accounts().find((a) => a.email === email)?.signature, color: this.store.accounts().find((a) => a.email === email)?.color ?? free(this.store.accounts()), email, name: name.trim() || email.split("@")[0], kind: "imap", imap: how.imap, smtp: how.smtp, ...(how.microsoft ? { microsoft: how.microsoft } : {}) });
+    const was = this.store.accounts().find((a) => a.email === email);
+    this.store.saveAccount({ signature: was?.signature, color: was?.color ?? free(this.store.accounts()), email, name: name.trim() || email.split("@")[0], kind: "imap", imap: how.imap, smtp: how.smtp, ...(how.microsoft ? { microsoft: how.microsoft } : {}) });
     this.emit({ event: "state" });
     void this.sync();
     return null;
@@ -738,7 +1018,9 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     this.links.get(email)?.imap?.close();
     this.links.delete(email);
     this.dropFinder(email);
+    for (const o of this.shelves.owners(email)) await this.removeCalendar({ of: o.as });
     this.store.removeAccount(email);
+    for (const [k] of this.tries(email)) this.store.drop(`trying:${k}`);
     for (const [id, p] of this.moving) if (p.account === email) this.moving.delete(id);
     this.tokens.forget(email);
     await this.secrets.delete(email);
@@ -825,8 +1107,24 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   async body({ id, dark, original, known }: { id: number; dark?: boolean; original?: boolean; known?: boolean }): Promise<Body> {
     let m = this.need(id);
     if (m.partial && !known) { this.store.complete(id, await this.raw(m)); m = this.need(id); }
-    const w = this.words(m, original);
-    return { replyTo: JSON.parse(m.reply_to), ...w, html: w.html && this.shade(fit(w.html), dark), remoteImages: !!m.html && REMOTE.test(m.html) };
+    const w = this.words(m, original), invite = known ? undefined : await this.invite(m);
+    return { replyTo: JSON.parse(m.reply_to), ...(invite ? { invite } : {}), ...w, html: w.html && this.shade(fit(w.html), dark), remoteImages: !!m.html && REMOTE.test(m.html) };
+  }
+  /** What a mail invites to. Mail from before that was noted is asked for on the server, if it brought a calendar file; its text does not wait for that for long. */
+  private async invite(m: Row): Promise<Body["invite"]> {
+    const a = this.account(m.account);
+    if (m.invite === null && a.kind === "imap" && maybe(JSON.parse(m.attachments))) {
+      const look = this.raw(m).then((p) => { this.store.invited(m.id, p); this.emit({ event: "changed" }); }).catch(() => {});
+      await Promise.race([look, Bun.sleep(4000)]);
+      m = this.need(m.id);
+    }
+    if (!m.invite) return undefined;
+    const i = JSON.parse(m.invite) as Invite, me = i.invited.find((x) => x.email.toLowerCase() === a.email.toLowerCase())?.email.toLowerCase();
+    const newer = (x: Invite) => x.sequence > i.sequence || (x.sequence === i.sequence && x.stamp > i.stamp);
+    // Only who invited can change it: the mail comes from them, or from where the first one came. What is said of the whole series counts for each of its times.
+    const later = this.store.invites(m.account, i.uid).filter((x) => newer(x) && (this.demo || this.fromHost(x, x) || (x.verified !== 0 && x.email.toLowerCase() === m.email.toLowerCase())) && x.organizer?.email.toLowerCase() === i.organizer?.email.toLowerCase() && (x.only === i.only || (!x.only && x.off)));
+    const last = later.sort((x, y) => x.sequence - y.sequence || x.stamp - y.stamp).at(-1);
+    return { ...i, ...(me ? { me } : {}), ...(last && !i.off ? { past: last.off ? "off" as const : "changed" as const } : {}) };
   }
   private words(m: Row, original?: boolean) {
     const t = original ? null : this.store.translation(m.id);
@@ -1040,7 +1338,10 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   async file({ id, index }: { id: number; index: number }) {
     const m = this.need(id);
     if (this.account(m.account).kind === "demo") throw new Error("The sample mail has no real attachments");
-    const a = (await this.raw(m)).attachments.filter((x) => !(x.cid && x.type.startsWith("image/")))[index];
+    const all = (await this.raw(m)).attachments, want = (JSON.parse(m.attachments) as { name: string; size: number }[])[index], same = (x: { name: string; size: number }) => x.name === want?.name && x.size === want.size;
+    // Two files may have the same name and the same size.
+    const nth = (JSON.parse(m.attachments) as { name: string; size: number }[]).slice(0, index).filter(same).length;
+    const a = all.filter(same)[nth] ?? all.filter((x) => !(x.cid && x.type.startsWith("image/")))[index];
     if (!a) throw new Error("No such attachment");
     return a;
   }
@@ -1055,35 +1356,109 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     const from = parts.map((p) => join(this.outbox, leaf(p)));
     const path = join(this.outbox, `${randomUUID()}.part`);
     const out = Bun.file(path).writer();
-    for (const p of from) { out.write(await Bun.file(p).arrayBuffer()); unlinkSync(p); }
+    for (const p of from) out.write(await Bun.file(p).arrayBuffer());
     await out.end();
+    for (const p of from) rmSync(p, { force: true });
     return { path, name, type: type || "application/octet-stream", size: statSync(path).size };
   }
+  /** The files in the outbox that a draft, or a mail that is not settled, still needs. */
+  private needed() { return new Set([...this.store.drafts(), ...this.tries().flatMap(([, t]) => t.whole ?? [])].flatMap((d) => d.files.map((f) => leaf(f.path)))); }
   /** Deletes attachments that no draft holds any more. New ones may belong to a draft that is still on its way here from another computer. */
   sweep() {
-    const kept = new Set(this.store.drafts().flatMap((d) => d.files.map((f) => leaf(f.path))));
+    const kept = this.needed();
     if (existsSync(this.outbox)) for (const f of readdirSync(this.outbox)) if (!kept.has(f) && Date.now() - statSync(join(this.outbox, f)).mtimeMs > 60 * 86400_000) unlinkSync(join(this.outbox, f));
   }
-  async send(d: Parameters<Api["send"]>[0]): Promise<null> {
-    if (!d.attempt) return this.sendOne(d);
+  async send(d: Parameters<Api["send"]>[0], only = false): Promise<null> {
+    only = only === true;
+    // A version without a number of its own is the same mail whenever it comes again.
+    if (!d.attempt) d = { ...d, attempt: d.updated ? createHash("sha256").update(JSON.stringify(d)).digest("hex") : randomUUID() };
+    const attempt = d.attempt!;
     // Pressed in two windows, or once more because the answer got lost: one after the other, so that the second sees what became of the first.
-    const mine = (this.sends.get(d.attempt) ?? Promise.resolve(null)).catch(() => {}).then(() => this.sendOne(d));
-    this.sends.set(d.attempt, mine);
-    try { return await mine; } finally { if (this.sends.get(d.attempt) === mine) this.sends.delete(d.attempt); }
+    const mine = (this.sends.get(attempt) ?? Promise.resolve(null)).catch(() => {}).then(() => this.sendOne({ ...d, attempt }, only));
+    this.sends.set(attempt, mine);
+    this.leaving.set(mine, d.files.map((f) => leaf(f.path)));
+    try { return await mine; } finally { this.leaving.delete(mine); if (this.sends.get(attempt) === mine) this.sends.delete(attempt); }
   }
   private sends = new Map<string, Promise<null>>();
-  private async sendOne(d: Parameters<Api["send"]>[0]): Promise<null> {
+  /** The files of mail that is being sent: whoever deletes its draft meanwhile does not delete them. */
+  private leaving = new Map<Promise<null>, string[]>();
+  /** What was sent, by the attempt it was: pressed again, it does not go out again, however long ago that was. */
+  private went(attempt: string) { return this.store.get<string | null>(`went:${attempt}`, null) ?? this.store.get<[string, string][]>("went", []).find(([x]) => x === attempt)?.[1] ?? null; }
+  private setWent(attempt: string | undefined, key: string | null) {
+    if (!attempt) return;
+    if (key) return this.store.set(`went:${attempt}`, key);
+    this.store.drop(`went:${attempt}`);
+    this.store.set("went", this.store.get<[string, string][]>("went", []).filter(([x]) => x !== attempt));
+  }
+  /** Mail that is being handed over, or of which nobody knows whether it was taken, by its attempt. */
+  private tries(account?: string) { return this.store.under<Trying>("trying:").flatMap(([k, t]): [string, Trying][] => (!account || t.account === account ? [[k.slice(7), t]] : [])); }
+  /** After a start: mail that mailo was handing over when it ended, and that did go out, is noted as sent. Nothing is sent here. */
+  private async pickUp(email: string) {
+    for (const [attempt, t] of this.tries(email)) {
+      if (this.closed || this.sends.has(attempt)) continue;
+      const out = await this.wentOut(this.account(email), t.messageId);
+      // The server cannot be asked: neither can it be about the others.
+      if (out === null) return;
+      if (out) this.isGone(attempt, t);
+      // A day later it is not on its way any more. The draft is still there.
+      else if (Date.now() - t.at > DAY && !this.went(attempt)) this.isNot(attempt, t);
+    }
+  }
+  /** It never went. What the person sent, where the drafts do not have it as it was sent, comes back there. */
+  private isNot(attempt: string, t: Trying) {
+    const d = t.whole ?? null;
+    const kept = t.draft ? this.store.drafts().find((x) => x.id === t.draft!.id) : this.store.drafts().find((x) => x.attempt === attempt), of = (x: Draft) => JSON.stringify([[x.to, x.cc, x.bcc].map((l) => l.map((y) => [y.name, y.email])), x.subject, x.text, x.html, x.files.map((f) => f.path)]);
+    // Thrown away or written on since, that is how it is.
+    const back = d && (kept ? kept.updated === (t.draft?.updated ?? kept.updated) && of(kept) !== of(d) : !t.draft) ? d : null;
+    this.store.db.transaction(() => {
+      if (back) { const { attempt: _, id: __, updated: ___, ...rest } = back; this.store.saveDraft({ ...rest, ...(kept ? { id: kept.id, updated: kept.updated } : {}) }); }
+      this.store.drop(`trying:${attempt}`);
+    })();
+    if (!back) return;
+    this.emit({ event: "error", message: NOT_SENT });
+    this.emit({ event: "changed" });
+  }
+  /** A mail of which nobody knew whether it went has gone, just as it was then. */
+  private isGone(attempt: string, t: Trying) {
+    if (this.went(attempt)) return;
+    this.store.db.transaction(() => {
+      this.setWent(attempt, t.key);
+      this.store.drop(`trying:${attempt}`);
+      // What was written into it since stays.
+      if (t.draft) this.store.dropDraft({ ...t.draft, by: undefined });
+    })();
+    this.emit({ event: "changed" });
+    void this.on(this.account(t.account), (imap, folders) => this.pull(this.account(t.account), imap, "sent", folders.sent)).catch(() => {});
+  }
+  /** `only`: takes note of a mail that went out before, and sends nothing. */
+  private async sendOne(d: Parameters<Api["send"]>[0], only = false): Promise<null> {
     const a = this.account(d.account);
-    const all = [...new Map([...d.to, ...d.cc, ...d.bcc].map((x) => [x.email.toLowerCase(), x])).values()];
-    if (!all.length) throw new MailError("There is no one to send this to", "refused");
+    if (!d.to.length && !d.cc.length && !d.bcc.length) throw new MailError("There is no one to send this to", "refused");
     const mine = d.signature === undefined ? this.signature(a, d.sign) : d.signature;
     const key = d.attempt && createHash("sha256").update(JSON.stringify([d.attempt, a.email, a.name, [d.to, d.cc, d.bcc].map((l) => l.map((x) => [x.name, x.email])), d.subject, d.text, d.html, d.source, d.quote, d.unsigned ? null : mine, d.files.map((f) => [f.name, leaf(f.path)])])).digest("hex");
-    const went = () => this.store.get<[string, string][]>("went", []), known = d.attempt && went().find(([attempt]) => attempt === d.attempt);
+    const known = d.attempt && this.went(d.attempt);
     if (known) {
-      if (known[1] !== key) throw new MailError("This draft has been sent already, in another version", "gone");
-      if (d.id && this.store.dropDraft(d)) this.emit({ event: "changed" });
+      if (known !== key) throw new MailError("This draft has been sent already, in another version", "gone");
+      // Only as it was sent: what the same window wrote into it since stays.
+      if (d.id && this.store.dropDraft({ ...d, by: undefined })) this.emit({ event: "changed" });
       return null;
     }
+    const trying = `trying:${d.attempt}`, before = this.store.get<Trying | null>(trying, null);
+    // It is the mailbox it was given to that knows.
+    const by = before && (before.account === a.email ? a : this.store.accounts().find((x) => x.email === before.account));
+    if (before && by?.kind === "imap") {
+      const out = await this.wentOut(by, before.messageId);
+      if (out) this.isGone(d.attempt!, before);
+      if (this.went(d.attempt!)) return this.sendOne(d);
+      // It may have gone, and the server cannot be asked: sent once more it might arrive twice.
+      if (out === null) throw new MailError(UNKNOWN, "unsure");
+    }
+    // Sent once more it is the same mail and says so, unless it was changed.
+    const same = before?.key === key ? before : null;
+    // The sent folder can be a little late, and it would be a second mail.
+    if (before && Date.now() - before.at < (this.options.late ?? LATE)) throw new MailError(UNKNOWN, "unsure");
+    const plain = (l: Address[]) => l.map((x) => { const email = reachable(x.email); if (!email) throw new MailError(`No mail can go to this address: ${x.email}`, "refused"); return { ...x, email }; });
+    const to = plain(d.to), cc = plain(d.cc), bcc = plain(d.bcc), all = [...new Map([...to, ...cc, ...bcc].map((x) => [x.email.toLowerCase(), x.email])).values()];
     let source = d.source ? this.store.mail(d.source.id) : null;
     if (d.source && !source && (d.quote || d.source.kind === "forward")) throw new MailError(NO_ORIGINAL, "refused");
     // What goes along must be all of it, not the beginning that is here.
@@ -1098,31 +1473,42 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       text += `\n\n${line}\n${source.text.split("\n").map((l) => `> ${l}`).join("\n")}`;
       html += `<br><div>${escapeHtml(line)}</div><blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${source.html ?? escapeHtml(source.text).replace(/\n/g, "<br>")}</blockquote>`;
     }
-    if (source && d.source!.kind === "forward" && a.kind !== "demo" && JSON.parse(source.attachments).length) {
-      const original = await this.raw(source);
-      files.push(...original.attachments.filter((x) => !(x.cid && x.type.startsWith("image/"))).map(({ name, type, content }) => ({ name, type, content })));
+    if (source && d.source!.kind === "forward" && a.kind !== "demo") {
+      const named = JSON.parse(source.attachments).length > 0, original = await this.raw(source).catch((e) => { if (named) throw e; return null; });
+      // A picture that is in the text goes along with it, and only then.
+      if (original) files.push(...original.attachments.filter((x) => !(x.cid && html.includes(x.content.toString("base64")))).map(({ name, type, content }) => ({ name, type, content })));
     }
     const answer = source && d.source!.kind === "reply" ? { inReplyTo: source.msgid, references: source.refs } : {};
-    // Sent once more after nobody could tell whether it went, it is the same mail and says so.
-    const before = key ? this.unsure.get(key) : undefined;
-    const { raw, messageId } = build({ from: { name: a.name, email: a.email }, to: d.to, cc: d.cc, subject: d.subject, text, html, ...answer, files, messageId: before });
-    if (a.kind === "imap" && !(before && (await this.wentOut(a, messageId)))) {
-      const out = await this.sender(a, d.bcc, raw);
-      // Never tried again by itself: a mail must not go out twice.
-      try { await out.send(a.email, all.map((x) => x.email), raw); } catch (e) {
-        if (!(e instanceof MailError && e.kind === "unsure")) throw e;
-        if (key) this.unsure.set(key, messageId);
+    const { raw, messageId } = build({ from: { name: a.name, email: a.email }, to, cc, subject: d.subject, text, html, ...answer, files, messageId: same?.messageId });
+    if (a.kind === "imap") {
+      const line = await this.sender(a, bcc, raw);
+      // Meanwhile it may have shown that the try before got through.
+      if (this.went(d.attempt!)) { line.close(); return this.sendOne(d); }
+      try {
+        // Written down before it goes: should mailo end in between, it knows that it tried.
+        this.store.set(trying, { messageId, account: a.email, at: Date.now(), key: key!, whole: d, ...(d.id ? { draft: { id: d.id, updated: d.updated } } : {}) } satisfies Trying);
+        // Never tried again by itself: a mail must not go out twice.
+        await line.send(a.email, all, raw);
+      } catch (e) {
+        if (!(e instanceof MailError && e.kind === "unsure")) {
+          // Of a try before this one nobody knows more than they did.
+          if (!same) this.store.drop(trying);
+          throw e;
+        }
         await Bun.sleep(this.options.ca ? 50 : 3000);
-        if (!(await this.wentOut(a, messageId))) throw e;
-      } finally { out.close(); }
+        if (!(await this.wentOut(a, messageId)) && !this.went(d.attempt!)) throw e;
+      } finally { line.close(); }
     }
-    else if (a.kind !== "imap") await Bun.sleep(300);
-    if (key) this.unsure.delete(key);
+    else await Bun.sleep(300);
     // It is out. Whatever goes wrong here now, the user must not be told to send it again.
+    if (this.went(d.attempt!)) return null;
     try {
-      if (key) this.store.set("went", [...went().slice(-499), [d.attempt!, key]]);
-      if (d.id) this.store.dropDraft(d);
-      this.store.add(a.email, "sent", null, readable(raw), { unread: false, starred: false, verified: null, partial: false });
+      this.store.db.transaction(() => {
+        this.setWent(d.attempt, key!);
+        this.store.drop(trying);
+        if (d.id) this.store.dropDraft(d);
+        this.store.add(a.email, "sent", null, readable(raw), { unread: false, starred: false, verified: null, partial: false });
+      })();
       this.freeFiles(d.files);
     } catch (e) { this.emit({ event: "error", message: `The mail was sent, but could not be noted on this computer: ${(e as Error).message}` }); }
     this.emit({ event: "changed" });
@@ -1136,11 +1522,17 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     if (raw.length > MOST) return this.withToken(a, "mail", (token) => Smtp.login(server, a.microsoft!, { token })).catch((e) => { throw e instanceof MailError && e.kind === "login" && e.message !== SIGN_IN_AGAIN ? new MailError(TOO_BIG, "refused") : e; });
     return { send: () => this.withToken(a, "graph", (token) => post(this.tokens.place, token, Buffer.concat([hidden(bcc), raw]))), close: () => {} };
   }
-  /** Mails of which the server never said whether it took them, by what is in them. */
-  private unsure = new Map<string, string>();
-  /** Whether the server's sent folder has a mail. */
-  private async wentOut(a: AccountRow, messageId: string): Promise<boolean> {
-    return this.on(a, async (imap, folders) => { if (!folders.sent) return false; await imap.select(folders.sent); return (await imap.heads(messageId)).list.length > 0; }).catch(() => false);
+  /** Whether the server's sent folder has a mail; null when it cannot be asked. */
+  private async wentOut(a: AccountRow, messageId: string): Promise<boolean | null> {
+    // On a connection of its own: one that has been open for long may show the folder as it was then.
+    let imap: Imap | null = null;
+    try {
+      imap = await this.enter(a);
+      const { sent } = (await imap.folders()).names;
+      if (!sent) return false;
+      await imap.select(sent);
+      return (await imap.heads(messageId)).list.length > 0;
+    } catch { return null; } finally { imap?.close(); }
   }
   /** Gmail and most others keep what they send. Where the server did not, this puts a copy in its sent folder. */
   private async fileSent(a: AccountRow, raw: Buffer, messageId: string) {
@@ -1169,14 +1561,22 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   /** Gives back the room of attachments, once it is too late to take the deletion back. */
   private freeFiles(files: Draft["files"]) {
     if (files.length) setTimeout(() => {
-      const kept = new Set(this.store.drafts().flatMap((d) => d.files.map((f) => leaf(f.path))));
+      if (this.closed) return;
+      const kept = this.needed();
       for (const f of files) if (!kept.has(leaf(f.path))) rmSync(join(this.outbox, leaf(f.path)), { force: true });
     }, this.options.release ?? 60_000).unref?.();
   }
 
   todos() { return this.store.todos(); }
-  addTodo({ text }: { text: string }) { if (text.trim()) this.store.addTodo(text.trim(), null, null); this.emit({ event: "changed" }); return null; }
-  setTodo({ id, done, due }: Parameters<Api["setTodo"]>[0]) {
+  addTodo({ text, due, at }: Parameters<Api["addTodo"]>[0]) {
+    if (at && !(at.start < at.end)) throw new Error("It ends before it begins");
+    const id = text.trim() ? this.store.addTodo(text.trim(), due ?? null, null) : null;
+    if (id !== null && at) this.store.planTodo(id, at);
+    this.emit({ event: "changed" });
+    return id;
+  }
+  setTodo({ id, done, due, at }: Parameters<Api["setTodo"]>[0]) {
+    if (at && !(at.start < at.end)) throw new Error("It ends before it begins");
     if (done === false && this.store.rival(id)) { this.emit({ event: "changed" }); throw new Error(TWICE); }
     if (done !== undefined) this.store.db.query("UPDATE todos SET done = ? WHERE id = ?").run(+done, id);
     if (due !== undefined) {
@@ -1184,6 +1584,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       if (t?.mail && t.due !== due) this.store.habit("due", t.mail, `${t.text}: ${t.due ?? "none"} → ${due ?? "none"}`);
       this.store.db.query("UPDATE todos SET due = ?, dated = 1 WHERE id = ?").run(due, id);
     }
+    if (at !== undefined) this.store.planTodo(id, at);
     this.emit({ event: "changed" });
     return null;
   }
@@ -1277,7 +1678,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   setView({ desk, accounts }: Parameters<Api["setView"]>[0]) { this.store.set("views", { ...this.store.views, [desk]: accounts }); this.emit({ event: "state" }); this.emit({ event: "changed" }); return null; }
   setColor({ email, color }: Parameters<Api["setColor"]>[0]) { this.store.saveAccount({ ...this.account(email), color }); this.emit({ event: "state" }); return null; }
   /** The one the user chose for this mail, or the one of the mailbox. */
-  private signature(a: AccountRow, chosen?: number) { const all = this.store.signatures; return all.find((s) => s.id === chosen) ?? all.find((s) => s.id === a.signature); }
+  private signature(a: Pick<AccountRow, "signature">, chosen?: number) { const all = this.store.signatures; return all.find((s) => s.id === chosen) ?? all.find((s) => s.id === a.signature); }
   saveSignature({ signature: { id, ...s }, use }: Parameters<Api["saveSignature"]>[0]) {
     const all = this.store.signatures, at = all.findIndex((x) => x.id === id);
     // One number is never given twice: a draft may still hold it.
@@ -1286,7 +1687,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     this.store.db.transaction(() => {
       if (at < 0) this.store.set("signature", number);
       this.store.set("signatures", at >= 0 ? all.with(at, one) : [...all, one]);
-      for (const email of use ?? []) this.store.saveAccount({ ...this.account(email), signature: number });
+      for (const email of use ?? []) this.signs(email, number);
     })();
     this.emit({ event: "state" });
     return one;
@@ -1294,17 +1695,17 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   deleteSignature({ id }: { id: number }) {
     this.store.db.transaction(() => {
       this.store.set("signatures", this.store.signatures.filter((s) => s.id !== id));
-      for (const { signature, ...a } of this.store.accounts()) if (signature === id) this.store.saveAccount(a);
+      for (const a of this.store.accounts()) if (a.signature === id) this.signs(a.email, undefined);
     })();
     this.emit({ event: "state" });
     return null;
   }
   useSignature({ email, id }: Parameters<Api["useSignature"]>[0]) {
-    const { signature: _, ...a } = this.account(email);
-    this.store.saveAccount(id !== null && this.store.signatures.some((s) => s.id === id) ? { ...a, signature: id } : a);
+    this.signs(email, id !== null && this.store.signatures.some((s) => s.id === id) ? id : undefined);
     this.emit({ event: "state" });
     return null;
   }
+  private signs(email: string, signature: number | undefined) { this.store.saveAccount({ ...this.account(email), signature }); }
   async askSignature({ email, wish }: Parameters<Api["askSignature"]>[0]) {
     if (this.demo) { await Bun.sleep(200); return demoQuestions(this.store.language); }
     return ai.askSignature(await this.needService(), { wish: wish.slice(0, 2000), name: this.account(email).name, email, language: this.store.language });
@@ -1536,6 +1937,8 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   /** Waits for what the user asked for to reach the servers, then hangs up. */
   async close(ms = 10_000) {
     this.closed = true;
+    this.agenda.close();
+    this.shelves.close();
     for (const t of this.unannounced.values()) clearTimeout(t);
     for (const email of [...this.watches.keys()]) this.unwatch(email);
     await Promise.race([Promise.all([...this.links.values()].map((l) => l.queue)), Bun.sleep(ms)]);
@@ -1544,12 +1947,17 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   }
 }
 
+type Trying = { messageId: string; account: string; at: number; /** What it was, to tell another version from it. */ key: string; draft?: { id: number; updated?: number }; /** The mail as it was sent. */ whole?: Draft };
+
 /** Where a mail names a picture on the web: an image, a background, or a style. */
 const PICTURE = /((?:<img\b[^>]*?\ssrc|<(?:table|td|th|tr|body|div)\b[^>]*?\sbackground)\s*=\s*|url\(\s*)(["']|&quot;|)(https?:[^"'\s>)]+?)(?=["'\s>)]|&quot;)/gi;
 /** What someone wrote themselves, without the mail they answer. */
 const own = (text: string) => text.split(/\n(?=>|-{2,}\s*(?:Original|原始)|On .{5,120}wrote:|在.{5,80}写道[:：]|\d{4}-\d\d-\d\d \d\d:\d\d, .+:$)/m)[0].trim();
 const ASKS = /[?？]|\b(could|can|would) you\b|\bplease (let|send|confirm|advise|reply)\b|\blet me know\b|请问|麻烦您?你?|能否|可否|是否|期待.{0,6}回复|盼复/i;
 /** The colors accounts get by themselves; blue is left to the mark of unread mail. */
+type Looks = { name?: string; color?: string; hidden?: boolean; /** The one it got here, for want of its own. */ given?: string };
+/** For calendars without a color of their own. */
+const SHELVES = ["#0a84ff", "#ff9f0a", "#34c759", "#bf5af2", "#ff453a", "#30b0c7", "#a2845e", "#ff2d92", "#5e5ce6", "#7ac142", "#00a99d", "#64748b"];
 const COLORS = ["#ff9f0a", "#34c759", "#bf5af2", "#ff453a", "#30b0c7", "#a2845e", "#ff6482", "#8e8e93"];
 const free = (l: AccountRow[]) => COLORS.find((c) => !l.some((a, i) => (a.color ?? COLORS[i % COLORS.length]) === c)) ?? COLORS[l.length % COLORS.length];
 const REMOTE = /<img\b[^>]*\bsrc\s*=\s*["']?https?:|url\(\s*["']?https?:/i;
@@ -1584,10 +1992,11 @@ export function verified(m: Parsed, a: Pick<AccountRow, "email" | "imap">): bool
   const own = [a.imap.host, a.email.split("@")[1], ...(a.imap.host === "imap.gmail.com" ? ["mx.google.com"] : [])].map((h) => h.split(".").slice(-2).join("."));
   const r = m.headers.get("authentication-results")?.find((h) => { const id = h.split(/[;\s]/)[0].toLowerCase(); return own.some((o) => id === o || id.endsWith(`.${o}`)); })?.toLowerCase();
   if (!r) return null;
-  if (/\bdmarc=pass\b/.test(r)) return true;
+  const from = m.from.email.toLowerCase().split("@")[1] ?? "", named = r.match(/\bheader\.from=([a-z0-9.-]+)/)?.[1];
+  // It speaks of the address the mail shows, else of nothing here.
+  if (/\bdmarc=pass\b/.test(r)) return !named || from === named || from.endsWith(`.${named}`) ? true : null;
   // Forwarding breaks these checks; the forwarder's own finding (ARC) then speaks for the mail.
   if (/\bdmarc=fail\b/.test(r)) return /\barc=pass\b/.test(r) ? null : false;
-  const from = m.from.email.toLowerCase().split("@")[1] ?? "";
   const signer = r.match(/\bdkim=pass\b[^;]*?header\.(?:i=[^@;\s]*@|d=)([a-z0-9.-]+)/)?.[1];
   return signer && (from === signer || from.endsWith(`.${signer}`)) ? true : null;
 }

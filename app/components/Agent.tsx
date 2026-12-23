@@ -2,6 +2,7 @@ import { effect, Image, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { ask } from "../core";
+import { span } from "./Invitation";
 import type { Plan, PlanItem, TalkItem } from "../core/types";
 import closeIcon from "../icons/close.svg";
 import composeIcon from "../icons/compose.svg";
@@ -52,13 +53,13 @@ function PlanCard(props: { item: Kind<"plan"> }) {
   const change = (x: PlanItem) => {
     const c = x.todo;
     if (!c) return "";
-    if (x.id < 0) return [t("todo_new"), c.due && deadline(c.due).at].filter(Boolean).join("  ");
-    return [c.remove && t("todo_remove"), c.done === true && t("todo_done"), c.done === false && t("todo_reopen"), c.text && t("todo_text", { t: c.text }), c.due !== undefined && (c.due ? t("todo_due", { d: deadline(c.due).at }) : t("no_due"))].filter(Boolean).join("  ");
+    if (x.id < 0) return [t("todo_new"), c.at && t("todo_planned", { at: span(c.at) }), c.due && deadline(c.due).at].filter(Boolean).join("  ");
+    return [c.remove && t("todo_remove"), c.done === true && t("todo_done"), c.done === false && t("todo_reopen"), c.text && t("todo_text", { t: c.text }), c.at && t("todo_planned", { at: span(c.at) }), c.at === null && t("todo_unplan"), c.due !== undefined && (c.due ? t("todo_due", { d: deadline(c.due).at }) : t("no_due"))].filter(Boolean).join("  ");
   };
   const under = (x: PlanItem) => [x.from, accounts().length > 1 && x.account ? boxOf(x.account) : "", x.date ? when(x.date) : ""].filter(Boolean).join("  ");
   /** Rules and labels stand on their own; a list needs something checked. */
   const ready = () => on().size > 0 || !plan().items.length || plan().do === "rules";
-  const outcome = () => (i().undone ? undone(i()) : i().state === "declined" ? t("was_declined") : i().state === "passed" ? t("was_passed") : plan().do === "archive" || plan().do === "trash" ? t(`was_${plan().do as "archive" | "trash"}`, { n: i().n ?? 0 }) : t(plan().do === "rules" ? "was_rules" : "was_done"));
+  const outcome = () => (i().undone ? undone(i()) : i().state === "declined" ? t("was_declined") : i().state === "passed" ? t("was_passed") : plan().do === "archive" || plan().do === "trash" ? t(`was_${plan().do as "archive" | "trash"}`, { n: i().n ?? 0 }) : t(plan().do === "rules" ? "was_rules" : plan().do === "event" || plan().do === "invite" ? "was_event" : plan().do === "answer" ? "was_answer" : "was_done"));
   return (
     <View testID={`plan-${i().id}`} class="my-1.5 rounded-xl border border-border bg-background" style={{ borderCurve: "continuous" }}>
       <View class="flex-row items-center gap-2 px-3 pt-2.5 pb-1.5">
@@ -66,6 +67,8 @@ function PlanCard(props: { item: Kind<"plan"> }) {
         <Text class="flex-1 text-[13px] leading-[18px] font-semibold text-foreground">{plan().title}</Text>
         <If when={waiting() && plan().items.length > 1}><Text role="button" testID={`all-${i().id}`} class="text-[12px]" style={{ color: accent() }} onPress={() => set(new Set(full() ? [] : plan().items.map((x) => x.id)))}>{t(full() ? "pick_none" : "pick_all")}</Text></If>
       </View>
+      <If when={plan().when}><Text class="px-3 pb-1.5 text-[12.5px] leading-[18px] text-foreground">{span(plan().when!)}</Text></If>
+      <If when={(plan().do === "event" || plan().do === "invite") && plan().name}><Text class="px-3 pb-1.5 text-[12px] leading-[17px] text-muted-foreground">{t("calendar_into", { a: plan().name! })}</Text></If>
       <If when={plan().lines.length}>
         <View class="gap-1 px-3 pb-2" selectable>
           <Each of={plan().lines}>
@@ -100,7 +103,7 @@ function PlanCard(props: { item: Kind<"plan"> }) {
         >
           <View class="flex-1" />
           <Button id={`no-${i().id}`} label={t("no_thanks")} onPress={() => attempt(ask("decide", { item: i().id, ids: null }))} />
-          <Button id={`yes-${i().id}`} primary label={t(plan().do[0] === "/" ? "yes_move" : `yes_${plan().do as "archive"}`, { n: on().size, f: plan().name ?? "" })} disabled={!ready()} onPress={() => attempt(ask("decide", { item: i().id, ids: [...on()] }))} />
+          <Button id={`yes-${i().id}`} primary label={plan().do === "answer" ? t(`do_${plan().name as "accepted"}`) : t(plan().do[0] === "/" ? "yes_move" : `yes_${plan().do as "archive"}`, { n: on().size, f: plan().name ?? "" })} disabled={!ready()} onPress={() => attempt(ask("decide", { item: i().id, ids: [...on()] }))} />
         </If>
       </View>
     </View>

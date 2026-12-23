@@ -329,6 +329,10 @@ test("sent, but the receipt got lost: not sent twice when the server kept it, an
   server.loseReceipt = 1;
   const e: any = await engine.send({ ...mail, attempt: "1" }).catch((x) => x);
   expect(e.kind).toBe("unsure");
+  // The sent folder may be late, so not at once.
+  await expect(engine.send({ ...mail, attempt: "1" })).rejects.toMatchObject({ kind: "unsure" });
+  expect(server.sent).toHaveLength(1);
+  engine["options"].late = 0;
   await engine.send({ ...mail, attempt: "1" });
   const ids = () => new Set(server.sent.map((m) => m.raw.match(/^Message-ID: (.*)$/m)![1])).size;
   expect([server.sent.length, ids()]).toEqual([2, 1]);

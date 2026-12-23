@@ -4,6 +4,7 @@ import { Application, Menu, Tray, Window, type MenuItem } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { Agent } from "./components/Agent";
 import { AddAccount, openSettings } from "./components/Settings";
+import { CalendarPage } from "./components/Calendar";
 import { answerCurrent, newMail } from "./components/Compose";
 import { checkMail, MailList } from "./components/MailList";
 import { Letter, Suggestions, Todos } from "./components/Pages";
@@ -27,7 +28,7 @@ function menus() {
         : { label: "mailo", submenu: [setup, line, { role: "quit" }] },
       { label: t("edit"), submenu: [{ role: "undo" }, { role: "redo" }, line, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
       { label: t("view_menu"), submenu: [
-        ...(["inbox", "triage", "briefing", "todos"] as const).map((page, i) => ({ label: t(page), shortcut: `mod+${i + 1}`, onSelect: () => go({ page }) })), line,
+        ...(["inbox", "triage", "briefing", "todos", "calendar"] as const).map((page, i) => ({ label: t(page), shortcut: `mod+${i + 1}`, onSelect: () => go({ page }) })), line,
         { label: t("agent"), shortcut: "mod+k", checked: agentOpen(), onSelect: () => agentOpen.set(!agentOpen()) }, line,
         { label: t("bigger"), shortcut: "mod+plus", disabled: cards() === 2, onSelect: () => chooseCards(cards() + 1) }, { label: t("smaller"), shortcut: "mod+minus", disabled: cards() === 0, onSelect: () => chooseCards(cards() - 1) }] },
       { label: t("mail_menu"), submenu: [
@@ -87,6 +88,7 @@ function Mailbox() {
           <If when={place().page === "triage"}><Suggestions /></If>
           <If when={place().page === "briefing"}><Letter /></If>
           <If when={place().page === "todos"}><Todos /></If>
+          <If when={place().page === "calendar"}><CalendarPage /></If>
         </View>
       </ResizablePanel>
       <ResizablePanel fixed visible={agentOpen()} size={widths.agent()} minSize={280} maxSize={640} onResize={({ size }) => setWidth("agent", size)}><If when={agentOpen()}><Agent /></If></ResizablePanel>

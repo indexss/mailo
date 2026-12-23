@@ -16,8 +16,9 @@ import sent from "../icons/sent.svg";
 import spam from "../icons/spam.svg";
 import star from "../icons/star.svg";
 import todosIcon from "../icons/todos.svg";
+import calendarIcon from "../icons/calendar.svg";
 import trash from "../icons/trash.svg";
-import { accent, act, agentOpen, boxName, accounts, attempt, drafts, go, ideas, label, labels, mails, pinnedUnread, place, processing, talk, todos, unfold, unfolded, unread, useSample, type Account, type Folder, type Mail, type Page } from "../state";
+import { accent, act, agentOpen, boxName, accounts, attempt, drafts, go, ideas, label, labels, mails, pinnedUnread, place, processing, talk, todos, unfold, unfolded, unread, useSample, waiting, type Account, type Folder, type Mail, type Page } from "../state";
 import { newMail } from "./Compose";
 import { tip } from "./kit";
 import { Mark } from "./Mark";
@@ -26,8 +27,9 @@ import { openSignatures } from "./Signature";
 
 type Named = Exclude<Page, "all" | `/${string}`>;
 const first: { page: Named; icon: ImageAsset }[] = [{ page: "inbox", icon: inbox }, { page: "triage", icon: bulb }, { page: "briefing", icon: briefing }, { page: "todos", icon: todosIcon }];
+const top = () => [...first, { page: "calendar" as const, icon: calendarIcon }];
 const folders: { page: Named; icon: ImageAsset }[] = [{ page: "starred", icon: star }, { page: "sent", icon: sent }, { page: "drafts", icon: draftsIcon }, { page: "archive", icon: archive }, { page: "spam", icon: spam }, { page: "trash", icon: trash }];
-const count = (p: Page) => (p === "inbox" ? unread() : p === "triage" ? ideas().length : p === "todos" ? todos().filter((x) => !x.done).length : p === "drafts" ? drafts().length : 0);
+const count = (p: Page) => (p === "inbox" ? unread() : p === "triage" ? ideas().length : p === "todos" ? todos().filter((x) => !x.done).length + waiting().length : p === "drafts" ? drafts().length : 0);
 
 /** The mails that are being dragged from the list. */
 export const dragged = (value: unknown): Mail[] => { const { ids } = (value ?? {}) as { ids?: number[] }; return ids ? mails().filter((m) => ids.includes(m.id)) : []; };
@@ -120,7 +122,7 @@ export function Sidebar() {
       </View>
       <Scroll style={{ flex: 1 }}>
         <View class="px-2.5 pb-3">
-          <Each of={first}>{(p) => <Line id={`nav-${p().page}`} onMail={moving(p().page)} mark={<Symbol of={p().icon} />} label={t(p().page)} count={count(p().page)} active={plain() && place().page === p().page} onPress={() => go({ page: p().page })} />}</Each>
+          <Each of={top()}>{(p) => <Line id={`nav-${p().page}`} onMail={moving(p().page)} mark={<Symbol of={p().icon} />} label={t(p().page)} count={count(p().page)} active={plain() && place().page === p().page} onPress={() => go({ page: p().page })} />}</Each>
           <View class="h-3" />
           <Each of={folders}>{(p) => <Line id={`nav-${p().page}`} onMail={p().page === "starred" ? (ms) => act(ms, "star") : moving(p().page)} mark={<Symbol of={p().icon} />} label={t(p().page)} count={count(p().page)} active={plain() && place().page === p().page} onPress={() => go({ page: p().page })} />}</Each>
           <Heading label={t("labels")} />

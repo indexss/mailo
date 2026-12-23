@@ -27,6 +27,40 @@ export type Digest = {
   reply?: string | null;
 };
 
+/** An event somebody invites to by mail, or calls off (`off`), as the mail says it. Times are in milliseconds; a whole day is a date, `until` is the day after the last. `says`: on a clock mailo cannot place. */
+export type Invite = { uid: string; sequence: number; stamp: number; off: boolean; title: string; when: { start: number; end: number } | { day: string; until: string } | { says: string }; where: string;
+  /** Where to join it online. */
+  link?: string; organizer: Address | null; invited: Address[]; repeats?: "daily" | "weekly" | "monthly" | "yearly" | "other"; /** One time of a series: when it was to be at first. */ only?: string };
+
+/** An event in a calendar that mailo reads. `answer`: "open" waits for the person's, "own" needs none. `free`: it takes no time. */
+export type Happening = { id: string; calendar: string; uid: string; title: string; when: { start: number; end: number } | { day: string; until: string }; where: string; link?: string; /** Its page in the calendar's own program. */ web?: string; organizer: Address | null; invited: string[]; mine: boolean; answer: "open" | "accepted" | "tentative" | "declined" | "own"; off: boolean; free: boolean; series: boolean; /** Where a calendar server keeps it. */ file?: string; };
+/** The hours around an invitation in the calendars of one address (`of`), and what of it lies at the same time. */
+export type Day = { from: number; to: number; /** The invitation is for whole days. */ whole: boolean; start: number; end: number; of: string;
+  blocks: { title: string; start: number; end: number; answer: Happening["answer"]; free: boolean }[]; /** Titles of what lasts the whole day. */ all: string[];
+  /** `minutes`: 0 where one of them lasts the whole day. */
+  clash: { title: string; minutes: number }[];
+  /** Every calendar was read in full, `at` this time; `asking`: it is being read anew. */
+  sure: boolean; at: number | null; asking: boolean;
+  /** The invitation as the calendar has it. `moved`: to another time than the mail says. */
+  event: { id: string; calendar: string; answer: Happening["answer"]; /** What is seen of it: handed back with an answer, so that no other meeting is answered. */ sight: string; web?: string; moved?: boolean } | null;
+  may: boolean; why?: "missing" | "series" | "mine" | "off" | "other" };
+export type Answer = "accepted" | "tentative" | "declined";
+/** An event on the page of the calendar. `people`: how many are invited; `mail`: the one that brought it. */
+export type Dated = Omit<Happening, "invited" | "mine" | "file"> & { account: string; of: string; people: number; mail?: number; sight: string; may: boolean; why?: Day["why"] };
+/** An event the person wants to have, out of their own words. */
+export type Made = { title: string; when: Happening["when"]; where: string; people: Address[] };
+/** The same before they agreed to it. `of`: whose calendar; `unclear`: people whose address is not certain, with those it may be; `past`: it is over already. */
+export type Planned = Made & { of: string; calendar: string; unclear: { name: string; maybe: Address[] }[]; clash: { title: string; minutes: number }[]; past: boolean };
+/** `at`: when the oldest part of it was read. */
+export type Calendar = { events: Dated[]; sure: boolean; at: number | null; asking: boolean };
+/** One calendar. `of` and `id` name it: whose, and which of theirs. `kind`: on the server of an account, or a file somebody publishes. */
+export type OneCalendar = { of: string; id: string; name: string; /** The account it belongs to, or the site it comes from. */ whose: string; color: string; hidden: boolean; /** Whether events can be put into it; `into`: new ones go there. */ may: boolean; into: boolean; kind: "account" | "web"; at: number | null; /** Why it could not be read the last time. */ error?: string };
+/** `offers`: mailboxes here whose calendars can be added without another password. */
+export type Calendars = { list: OneCalendar[]; offers: { email: string; name: string }[]; /** Accounts, and how a new calendar is made there: by mailo, or on a page of theirs (`page`). */ homes: { of: string; whose: string; page?: string }[]; /** Events that did not get into a calendar, to be offered again. */ undone: Undone[] };
+export type Undone = { id: string; made: Made & { of: string; calendar?: string }; reason: string };
+/** An invitation that waits for an answer and came with no mail that is here. */
+export type Waiting = Pick<Happening, "id" | "calendar" | "title" | "when" | "where" | "organizer" | "web" | "series"> & { of: string; sight: string };
+
 export type Mail = {
   id: number;
   account: string;
@@ -45,9 +79,13 @@ export type Mail = {
   digest: Digest | null;
   labels: number[];
   avatar: { initials: string; hue: number; picture?: string; badge?: string };
+  /** It brings an invitation. */
+  invites?: boolean;
 };
 
 export type Body = { replyTo: Address[]; text: string; html: string | null; remoteImages: boolean;
+  /** `me`: which of the person's addresses is invited. `past`: a later mail says something else of it. */
+  invite?: Invite & { me?: string; past?: "changed" | "off" };
   /** Written in another language than the summaries; `translated`: these are the translated words. */
   foreign: boolean; translated: boolean };
 /** How far back the AI may go: so many of the newest mails, for each account by its address. The user always chooses. */
@@ -96,7 +134,7 @@ export type Question = { ask: string; options: string[] };
 /** `rule` says in plain words which mail belongs to it. `pinned`: it is also a part of the inbox, on top of the list. `learns`: what the user puts in and takes out by hand teaches it. Without a rule and without learning only the user adds it. */
 export type Label = { id: number; name: string; color: string; rule: string; pinned: boolean; learns: boolean };
 /** `due` as in `Digest`. */
-export type Todo = { id: number; text: string; due: string | null; done: boolean; mail: number | null; from: string | null; account: string | null };
+export type Todo = { id: number; text: string; due: string | null; done: boolean; mail: number | null; from: string | null; account: string | null; /** When the person means to work on it. Nobody else sees that. */ at: { start: number; end: number } | null };
 /** `text` may hold links to mails, written `[[id|words]]`. `title`: a small heading above it. */
 export type Block = { title?: string; emoji?: string; /** To be done now, good to know, or can wait. */ level?: "now" | "know" | "wait"; text: string; items: string[] };
 /** `range`: written about days the user chose, `since` up to but not including `until`. */
@@ -145,6 +183,28 @@ export type Api = {
   /** `dark`: with its colors turned for a dark window. */
   /** `known`: what is here already is enough, a long mail is not fetched in full. */
   body(p: { id: number; dark?: boolean; original?: boolean; known?: boolean }): Body;
+  /** What the calendars say of the time a mail invites to; null when there is none to look into. `ahead`: how many minutes this computer's clock is ahead of UTC then. */
+  day(p: { mail: number; ahead: number }): Day | null;
+  /** Answers an invitation; the organizer is told. */
+  respond(p: { of: string; event: string; /** Which calendar it lies in: the same meeting may be in several. */ calendar?: string; answer: Answer; /** What the person saw of it. When it is another one by now, it is not answered. */ sight?: string }): null;
+  waiting(p: {}): Waiting[];
+  /** What lies between two times in all calendars; `quiet`: without asking for what is old. */
+  calendar(p: { from: number; to: number; quiet?: boolean }): Calendar;
+  /** Understands an event in the person's own words. `quick`: by rules alone, while they still type. Null: there is no time in it. */
+  planEvent(p: { text: string; quick?: boolean; /** The hours the person marked. Their words may still move it, unless `hold`. */ slot?: { start: number; end: number }; hold?: boolean }): Planned | null;
+  /** Puts it into the calendar; those invited get an invitation. */
+  createEvent(p: Made & { of: string; calendar?: string; /** The one that did not get there, and is tried again. */ undone?: string }): null;
+  /** An event that did not get into the calendar is offered no more. */
+  forgetEvent(p: { id: string }): null;
+  calendars(p: {}): Calendars;
+  /** Adds the calendars of a mailbox that is here (`email`), of another account (`user`, `password`, and `server` where it is not known), or one published at an address (`url`). Tells their names. */
+  addCalendar(p: { email?: string; user?: string; password?: string; server?: string; url?: string; name?: string }): { of: string; names: string[] };
+  /** Makes a new calendar in an account, on its server. */
+  makeCalendar(p: { of: string; name: string; color?: string }): null;
+  /** How a calendar looks here; nothing changes on its server. An empty name brings its own back. */
+  setCalendar(p: { of: string; id: string; name?: string; color?: string; hidden?: boolean; /** New events go there. */ into?: boolean }): null;
+  /** Takes all calendars of one account, or a published one, out of mailo. They stay where they are. */
+  removeCalendar(p: { of: string }): null;
   images(p: { id: number; dark?: boolean; original?: boolean }): Body;
   /** Translates a mail into the language of the summaries; `body` and `images` then give the translation. */
   translateMail(p: { id: number }): null;
@@ -161,10 +221,10 @@ export type Api = {
   drafts(p: {}): Draft[];
   deleteDrafts(p: { ids: number[] }): null;
   todos(p: {}): Todo[];
-  addTodo(p: { text: string }): null;
+  addTodo(p: { text: string; due?: string | null; at?: { start: number; end: number } | null }): number | null;
   /** Makes a to-do out of a mail; `old` when there already is one. */
   makeTodo(p: { id: number }): { id: number; text: string; due: string | null; old: boolean };
-  setTodo(p: { id: number; done?: boolean; due?: string | null }): null;
+  setTodo(p: { id: number; done?: boolean; due?: string | null; at?: { start: number; end: number } | null }): null;
   removeTodo(p: { id: number }): null;
   /** `past`: the mail already here that the AI looks through for it. */
   saveLabel(p: { id?: number; name: string; color: string; rule: string; pinned?: boolean; learns?: boolean; past?: Past }): { id: number };
@@ -226,9 +286,9 @@ export type ServerState = { address: string | null; state: "here" | "connected" 
 export type Look = { interface_language?: Language | "system"; card_size?: "small" | "medium" | "large"; notifications?: boolean; load_pictures?: boolean; completion?: boolean; names?: Record<string, string> };
 export type PlanItem = { id: number; mail?: number; title: string; note: string; from?: string; account?: string; date?: number; picked: boolean;
   /** What happens to this to-do. */
-  todo?: { done?: boolean; remove?: boolean; due?: string | null; text?: string } };
+  todo?: { done?: boolean; remove?: boolean; due?: string | null; text?: string; /** When they mean to do it. */ at?: { start: number; end: number } | null } };
 /** Something the agent wants to do and the user has to confirm: lines of text that come or go, and a list to choose from. */
-export type Plan = { do: Exclude<Action, "keep"> | "label" | "unlabel" | "todos" | "rules" | "label_rule" | "unlabel_all"; title: string; page?: Desk; name?: string; color?: string; lines: { mark: "+" | "-" | ""; text: string }[]; items: PlanItem[] };
+export type Plan = { do: Exclude<Action, "keep"> | "label" | "unlabel" | "todos" | "rules" | "label_rule" | "unlabel_all" | "event" | "invite" | "answer" | "calendar_add" | "calendar_new" | "calendar_remove" | "calendar_let_go"; title: string; page?: Desk; name?: string; color?: string; /** Of an event. */ when?: Happening["when"]; lines: { mark: "+" | "-" | ""; text: string }[]; items: PlanItem[] };
 /** `left`: how much was not taken back, since the person changed it later. `lost`: how many mails the mail server refused to change. */
 type Undoable = { undo?: boolean; undone?: boolean; left?: number; lost?: number };
 export type TalkItem =
@@ -250,6 +310,15 @@ export type Arrival = { id: number; account: string; from: string; subject: stri
 export type Event =
   | { event: "changed" }
   | { event: "state" }
+  /** What is known of the calendars changed. */
+  | { event: "agenda" }
+  /** Which calendars there are, or how one looks. */
+  | { event: "calendars" }
+  /** A new calendar is there. */
+  | { event: "shelved"; ok: boolean; name: string; reason?: string }
+  /** What became of an answer to an invitation. */
+  | { event: "created"; ok: boolean; made: Made & { of: string; calendar?: string }; reason?: string }
+  | { event: "responded"; ok: boolean; answer: Answer; title: string; reason?: string }
   | { event: "arrived"; mails: Arrival[] }
   | { event: "picture"; key: string; data: string }
   /** The AI went through past mail for a label (`name`) or for the rules of a page (`desk`). */
@@ -265,6 +334,7 @@ export type Event =
   | { event: "error"; message: string };
 
 /** What the core says when the keychain keeps the passwords to itself. */
+export const NOT_SENT = "A mail did not go out, and is in the drafts again";
 export const NO_ORIGINAL = "The mail this one goes back to is not here any more";
 export const TWICE = "This mail already has an open to-do";
 export const SIGN_IN_AGAIN = "Microsoft wants you to sign in again";
@@ -273,3 +343,10 @@ export const IMAP_OFF = "IMAP is switched off for this mailbox";
 export const NOT_REGISTERED = "This mailo is not registered with Microsoft yet";
 export const TOO_BIG = "This mail is too big for this mailbox";
 export const LOCKED = "The keychain did not let mailo read its passwords";
+export const NO_CALENDARS = "No calendars were found there";
+export const NOT_A_CALENDAR = "There is no calendar at this address";
+export const NOT_MADE_HERE = "This account lets no program make a calendar";
+export const CHANGED = "The event has changed. Look at it again first";
+export const DEALT_WITH = "This one has been dealt with already";
+export const CALENDAR_GONE = "This calendar is not here any more";
+export const CALENDAR_HERE = "This calendar is here already";

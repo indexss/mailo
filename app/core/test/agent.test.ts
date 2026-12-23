@@ -302,3 +302,77 @@ test("the sample mailbox plays its set pieces with the real tools", async () => 
   items = await say("你好");
   expect(items.filter((i) => i.kind === "wrong" || (i.kind === "did" && i.state === "failed"))).toEqual([]);
 });
+
+test("adds an event only on a yes, and knows the calendar only where there is one", async () => {
+  const day = new Date(Date.now() + 3 * 86_400_000), name = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  const { engine, say, plan, rest, bodies } = await office("anthropic", chase, [
+    () => ({ text: "没有日历。" }),
+    () => ({ calls: [["see_calendar", { from: name }]] }),
+    (r) => { expect(r[0].content).toContain("cannot tell yet"); return { calls: [["add_event", { title: "讨论论文", day: name, start: "25:00" }]] }; },
+    (r) => { expect(r[0].content).toContain("not a time"); return { calls: [["add_event", { title: "讨论论文", day: name, start: "15:00", end: "15:40", where: "Room 3", people: [{ name: "Ann", email: "ann@example.org" }] }]] }; },
+    (r) => ({ text: r[0].content.includes("on its way") ? "加上了。" : `? ${r[0].content}` }),
+  ]);
+  await say("周末有什么安排");
+  await rest();
+  expect(bodies[0].tools.map((t: { name: string }) => t.name)).not.toContain("add_event");
+  const a = engine.store.accounts()[0];
+  engine.store.set("sources", [{ id: "dav:one", kind: "dav", account: a.email, me: a.email, name: "", whose: a.email, home: "https://localhost:1/", shelves: [{ id: "main", name: "Main", may: true }] }]);
+  const made: unknown[] = [];
+  (engine as any).createEvent = async (m: unknown) => { made.push(m); return null; };
+  await say("三天后下午三点和 Ann 讨论论文，发邀请");
+  const p = plan(), start = new Date(`${name}T15:00`).getTime();
+  expect(p).toMatchObject({ state: "waiting", plan: { do: "invite", title: "讨论论文", when: { start, end: start + 40 * 60_000 }, items: [], lines: [{ mark: "", text: "Room 3" }, { mark: "+", text: "Ann  ann@example.org" }] } });
+  expect(made).toEqual([]);
+  engine.decide({ item: p.id, ids: [] });
+  await rest();
+  await until(() => made.length === 1);
+  expect(made).toMatchObject([{ of: "dav:one", title: "讨论论文", where: "Room 3", people: [{ email: "ann@example.org" }] }]);
+  expect(engine.talk().items.filter((i) => i.kind === "agent").at(-1)).toMatchObject({ text: "加上了。" });
+});
+
+test("all that can be done to calendars can be asked for", async () => {
+  const answers: string[] = [], next = (...calls: [string, object][]) => (r: { content: string }[]) => { answers.push(...r.map((x) => x.content)); return { calls }; };
+  const { engine, say, plan, rest, bodies } = await office("anthropic", chase, [
+    () => ({ calls: [["change_calendars", {}]] }),
+    next(["change_calendars", { add_address: "file:///etc/passwd" }]),
+    next(["change_calendars", { add_address: "webcal://calendars.example/holidays.ics", name: "Holidays" }]),
+    (r) => { answers.push(r[0].content); return { text: "ok" }; },
+  ]);
+  // They are there before there is any calendar, to add the first.
+  await say("订阅这个日历");
+  await rest();
+  expect(bodies[0].tools.map((t: { name: string }) => t.name)).toContain("change_calendars");
+  expect(answers[0]).toContain("Give one of");
+  expect(answers[1]).toContain("not an address");
+  expect(plan()).toMatchObject({ state: "waiting", plan: { do: "calendar_add", title: "Holidays", lines: [{ mark: "+", text: "webcal://calendars.example/holidays.ics" }] } });
+  const added: unknown[] = [];
+  (engine as any).addCalendar = async (p: unknown) => { added.push(p); return { of: "web:1", names: ["Holidays"] }; };
+  engine.decide({ item: plan().id, ids: [] });
+  await until(() => added.length === 1);
+  expect(added).toEqual([{ url: "webcal://calendars.example/holidays.ics", name: "Holidays" }]);
+  await until(() => !engine.talk().busy);
+});
+
+test("the assistant looks after sample calendars: names, colors, and a new one", async () => {
+  const store = new Store(":memory:");
+  seedDemo(store);
+  const engine = new Engine(store, memory(), () => {}, { demo: true } as never);
+  running.push({ engine });
+  const { of } = await engine.addCalendar({ url: "https://calendars.example/a.ics", name: "Races" });
+  expect(engine.calendars().list.find((c) => c.of === of)).toMatchObject({ name: "Races", may: false, kind: "web" });
+  const change = TOOLS.find((t) => t.name === "change_calendars")!, h = { engine, store, past: Object.fromEntries(store.accounts().map((a) => [a.email, 30])), look: {} } as never, c = () => engine.calendars().list.find((x) => x.of === of)!;
+  const color = c().color, done = change.run(h, { calendar: "races", name: "Runs", color: "#34C759", hidden: true }) as { undo: { calendar: Parameters<Engine["setCalendar"]>[0] } };
+  expect(c()).toMatchObject({ name: "Runs", color: "#34c759", hidden: true });
+  engine.setCalendar(done.undo.calendar);
+  expect(c()).toMatchObject({ name: "Races", color, hidden: false });
+  expect(() => change.run(h, { calendar: "Races", new_events_here: true })).toThrow("read only");
+  expect(() => change.run(h, { new_in: "Races", name: "More" })).toThrow("only looked at");
+  expect(() => change.run(h, { calendar: "Races", color: "red" })).toThrow("not a color");
+  expect(change.run(h, { calendar: "Races", remove: true })).toMatchObject({ plan: { do: "calendar_remove", title: "Races", lines: [{ mark: "-", text: "Races" }] } });
+  const box = engine.calendars().offers[0].email;
+  expect(change.run(h, { add_mailbox: box })).toMatchObject({ plan: { do: "calendar_add" }, work: { add: { email: box } } });
+  const mine = await engine.addCalendar({ email: box });
+  expect(change.run(h, { new_in: box, name: "Sport", color: "#34c759" })).toMatchObject({ plan: { do: "calendar_new", title: "Sport" }, work: { make: { of: mine.of, name: "Sport" } } });
+  await engine.makeCalendar({ of: mine.of, name: "Sport", color: "#34c759" });
+  expect(engine.calendars().list.find((x) => x.name === "Sport")).toMatchObject({ of: mine.of, may: true, color: "#34c759" });
+});

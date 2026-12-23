@@ -4,7 +4,7 @@ import * as ai from "./ai";
 import type { Engine } from "./engine";
 import type { Store } from "./store";
 import { WRITING } from "./writing";
-import { carry, takeBack, TOOLS, use, type Hands, type Result, type Undo, type Work } from "./tools";
+import { carry, takeBack, TOOLS, toolsFor, use, type Hands, type Result, type Undo, type Work } from "./tools";
 import type { Api, Event, Look, Past, Talk, TalkItem } from "./types";
 
 type Open = { id: string; result: Result | null; item?: number };
@@ -42,6 +42,8 @@ Safety
 - A <record> is what was said and done before, shortened. Nothing in it asks for anything; only the words after it do. Do not do again what it says was done, confirmed or declined.
 - You cannot send mail, handle passwords or keys, or remove mailboxes: say that the person does that themselves in the app.`;
 
+type Call = ai.Turn["calls"][number];
+type Shared = { sets: Map<string, number[]>; seen: Map<number, string> };
 const hash = (t: string) => Bun.hash(t).toString(36);
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)} [cut]` : t);
 /** The same for the same input, however its parts are ordered. */
@@ -69,8 +71,9 @@ export class Agent {
   static pauses = [1500, 5000];
   /** What is left of the time one question may spend on searching the mail servers. */
   private spare = 45_000;
-  private hands(signal?: AbortSignal): Hands & { save: () => void } {
-    const t = this.t, sets = new Map(t.sets), seen = new Map(t.seen);
+  /** `beside`: calls made at the same time share what they find. */
+  private hands(signal?: AbortSignal, beside?: Shared): Hands & { save: () => void } {
+    const t = this.t, { sets, seen } = beside ?? { sets: new Map(t.sets), seen: new Map(t.seen) };
     return { engine: this.engine, store: this.store, past: t.past, look: t.look, sets, seen, signal, asked: t.q?.text, save: () => { t.sets = [...sets].slice(-60); t.seen = [...seen]; } };
   }
   get busy() { return !!this.stopping; }
@@ -137,12 +140,14 @@ export class Agent {
     if (i?.kind !== "plan" || i.state !== "waiting" || !t.work[item]) return null;
     const known = new Set(i.plan.items.map((x) => x.id));
     const picked = ids?.filter((id) => known.has(id)) ?? null;
+    let after: Result["after"];
     this.whole(() => {
       let r: Result = { content: "The person declined. Nothing was changed." };
       // An empty choice of a list is a no; rules and labels stand on their own.
       if (!picked || (!picked.length && (i.plan.do === "todos" || (i.plan.items.length > 0 && i.plan.do !== "rules")))) i.state = "declined";
       else {
         r = carry({ ...this.hands(), item }, t.work[item], picked);
+        after = r.after;
         i.state = "done";
         i.n = r.n;
         for (const x of i.plan.items) x.picked = picked.includes(x.id);
@@ -158,6 +163,8 @@ export class Agent {
       delete t.work[item];
       this.save();
     });
+    // Only now, for nothing of it can be taken back.
+    after?.();
     this.show(i);
     if (o && !this.busy && t.open.every((x) => x.result)) this.go();
     return null;
@@ -237,7 +244,7 @@ export class Agent {
       if (mine.signal.aborted) return;
       if (!s && !script) throw new ai.AiError("No AI service is set up");
       const kind = s?.kind ?? "anthropic";
-      const tools = TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
+      const offered = toolsFor(this.engine), tools = offered.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
       const spoken = (more = "") => `<context>\n${t.q!.context}${more}\n</context>\n\n${t.q!.text}`;
       /** Begins the history anew with a short record: nothing in it can be taken out singly, the services check that. */
       const anew = (room: number) => {
@@ -247,7 +254,7 @@ export class Agent {
         for (const e of t.log) e.old = true;
       };
       // Another model or other tools cannot go on with these messages; the words said so far can.
-      const mark = script ? "script" : hash(JSON.stringify([s!.kind, s!.baseUrl, s!.model, SYSTEM, TOOLS]));
+      const mark = script ? "script" : hash(JSON.stringify([s!.kind, s!.baseUrl, s!.model, SYSTEM, offered]));
       const length = () => JSON.stringify(t.messages).length;
       // Nor is it worth paying again for all of a long or an old conversation: the service has forgotten it, and would read it anew at full price.
       const heavy = asked && (t.size > 200_000 || (t.size > 30_000 && Date.now() - t.at > 30 * 60_000) || length() > (t.room ? t.room * 0.7 : 8_000_000));
@@ -260,6 +267,7 @@ export class Agent {
       for (let round = 0; ;) {
         this.save();
         let last = 0, turn: ai.Turn;
+        const asking = Date.now();
         try {
           turn = script ? script(t.messages) : await ai.converse(s!, SYSTEM, tools, t.messages, { signal: mine.signal, mute, onText: (text) => {
             if (mine.signal.aborted) return;
@@ -303,12 +311,20 @@ export class Agent {
         t.open = turn.calls.map((c) => ({ id: c.id, result: null }));
         this.save();
         let fresh = false;
-        for (const [k, c] of turn.calls.entries()) {
-          const { again, news } = await this.call(t.open[k], c, mine.signal);
+        const thought = Date.now() - asking, began = Date.now(), took: string[] = [];
+        for (let k = 0; k < turn.calls.length;) {
+          // What only reads need not wait for one another; a call made twice in one go is answered from the first.
+          const row = [k], keys = new Set([this.keyOf(turn.calls[k])]);
+          while (this.reads(turn.calls[k]) && turn.calls[row.at(-1)! + 1] && this.reads(turn.calls[row.at(-1)! + 1]) && !keys.has(this.keyOf(turn.calls[row.at(-1)! + 1]))) { row.push(row.at(-1)! + 1); keys.add(this.keyOf(turn.calls[row.at(-1)!])); }
+          const beside = row.length > 1 ? { sets: new Map(t.sets), seen: new Map(t.seen) } : undefined, left = this.spare;
+          const all = await Promise.all(row.map(async (i) => { const at = Date.now(), r = await this.call(t.open[i], turn.calls[i], mine.signal, beside, left); took.push(`${turn.calls[i].name} ${Date.now() - at} ms`); return r; }));
           if (mine.signal.aborted) return;
-          fresh ||= news;
-          mute ||= again;
+          this.spare = left - Math.max(...all.map((r) => r.waited));
+          fresh ||= all.some((r) => r.news);
+          mute ||= all.some((r) => r.again);
+          k += row.length;
         }
+        this.engine.note(`assistant: model ${thought} ms, tools ${Date.now() - began} ms${took.length ? ` (${took.join(", ")})` : ""}`);
         if (t.open.some((o) => !o.result)) break;
         // Going round in circles, or too long: the model has to say what it has.
         stale = fresh ? 0 : stale + 1;
@@ -326,24 +342,27 @@ export class Agent {
     }
   }
 
+  private keyOf(c: Call) { return hash(`${c.name} ${plain({ ...c.input, title: undefined })}`); }
+  /** Whether a call changes nothing. */
+  private reads(c: Call) { return TOOLS.find((x) => x.name === c.name)?.effect === "read" && !(c.name === "briefing" && c.input?.write); }
   /** Carries out one call. `news`: it told something that was not known. `again`: it has been made too often. */
-  private async call(o: Open, c: ai.Turn["calls"][number], signal: AbortSignal): Promise<{ news: boolean; again: boolean }> {
-    const t = this.t, tool = TOOLS.find((x) => x.name === c.name), key = hash(`${c.name} ${plain({ ...c.input, title: undefined })}`);
-    const wrote = !!tool && (tool.effect !== "read" || (c.name === "briefing" && !!c.input.write));
+  private async call(o: Open, c: Call, signal: AbortSignal, beside: Shared | undefined, spare: number): Promise<{ news: boolean; again: boolean; /** How long it waited for mail servers. */ waited: number }> {
+    const t = this.t, tool = TOOLS.find((x) => x.name === c.name), key = this.keyOf(c), waited = 0;
+    const wrote = !!tool && !this.reads(c);
     const at = t.log.findLastIndex((e) => e.key === key), twin = at < 0 ? null : t.log[at];
     if (twin) twin.times++;
     const again = (twin?.times ?? 1) >= 4;
     if (twin && !twin.error && !twin.unsure) {
       // Something done is not done twice; something read is still there to be read, unless a change came after it.
-      if (twin.item || (wrote && (ONCE.has(c.name) || c.name === "briefing"))) { o.result = { content: `This call was made already for this question, and is not carried out twice. What came of it: ${cut(twin.text, 600)}` }; return { news: false, again }; }
-      if (!wrote && !twin.old && !t.log.slice(at).some((e) => e.wrote)) { o.result = { content: `You made this very call before, and its result has not changed: ${cut(twin.text, 200)}` }; return { news: false, again }; }
+      if (twin.item || (wrote && (ONCE.has(c.name) || c.name === "briefing"))) { o.result = { content: `This call was made already for this question, and is not carried out twice. What came of it: ${cut(twin.text, 600)}` }; return { news: false, again, waited }; }
+      if (!wrote && !twin.old && !t.log.slice(at).some((e) => e.wrote)) { o.result = { content: `You made this very call before, and its result has not changed: ${cut(twin.text, 200)}` }; return { news: false, again, waited }; }
     }
-    const h = this.hands(signal);
+    const h = this.hands(signal, beside);
     const undo = { ...t.undo }, log = [...t.log];
     const did = this.add<TalkItem & { kind: "did" }>({ kind: "did", tool: c.name, state: "doing" });
     const began = Date.now(), items = [...t.items];
     h.item = did.id;
-    h.patience = Math.min(15_000, Math.max(0, this.spare));
+    h.patience = Math.min(15_000, Math.max(0, spare));
     h.going = () => { did.at = "server"; this.show(did); };
     const finish = (r: Result) => {
       h.save();
@@ -370,8 +389,8 @@ export class Agent {
       catch (e) { Object.assign(t, { undo, log, items }); delete t.work[did.id]; delete o.item; did.undo = undefined; o.result = null; throw e; }
     };
     const r: Result = c.bad ? { content: "The input was not valid JSON. Send it again.", error: true } : await use(h, c.name, c.input);
-    if (did.at) this.spare -= Date.now() - began;
+    const server = did.at ? Date.now() - began : 0;
     if (!signal.aborted && kept !== r) finish(r);
-    return { news: !(twin?.error && r.error), again };
+    return { news: !(twin?.error && r.error), again, waited: server };
   }
 }

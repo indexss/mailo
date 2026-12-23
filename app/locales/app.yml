@@ -148,6 +148,13 @@ ai_ok: { en: Connected, zh: 已接通 }
 add_account: { en: Add account, zh: 添加账号 }
 remove_account: { en: Remove, zh: 移除 }
 remove_sure: { en: "Remove %{a} from mailo? The mail on the server stays as it is.", zh: "从 mailo 移除 %{a}？服务器上的邮件不受影响。" }
+error.no_calendars: { en: "No calendars were found there. Check the server, or subscribe to an address instead.", zh: 那里没有找到日历。核对一下服务器，或改用网址订阅。 }
+error.not_a_calendar: { en: "There is no calendar at this address. It should lead to a file that usually ends in .ics.", zh: 这个网址不是日历。应该是一个通常以 .ics 结尾的地址。 }
+error.calendar_here: { en: "This calendar is here already.", zh: 这个日历已经在这里了。 }
+error.calendar_gone: { en: "This calendar is not here any more. Choose another one.", zh: 这个日历已经不在了，请换一个。 }
+error.changed: { en: "The event was changed in the meantime. Look at it again, then answer.", zh: 这个日程刚刚改过，请看一下新的内容再答复。 }
+error.dealt_with: { en: "This one has been dealt with already.", zh: 这条已经处理过了。 }
+error.not_made_here: { en: "This account does not let programs make calendars.", zh: 这个账号不让程序新建日历。 }
 welcome: { en: Add your mail account, zh: 添加你的邮箱 }
 other_mail: { en: Other, zh: 其他邮箱 }
 qq_mail: { en: QQ Mail, zh: QQ 邮箱 }
@@ -186,8 +193,9 @@ error.login: { en: "The server refused the address or the password: %{m}", zh: "
 error.locked: { en: "macOS did not let mailo read its passwords. Open mailo again and choose Always Allow.", zh: "macOS 没让 mailo 读取密码。请重新打开 mailo，在弹窗里选“始终允许”。" }
 error.locked_ring: { en: "The keyring is locked, so mailo cannot read its passwords. Unlock it, then open mailo again.", zh: "系统的密钥环没有解锁，mailo 读不到密码。请解锁以后重新打开 mailo。" }
 error.twice: { en: "The mail of this one already has another open to-do.", zh: "这封信已经有另一条没做完的待办了。" }
+error.not_sent: { en: "A mail from yesterday or before did not go out. It is in Drafts again.", zh: "有一封之前的信没有发出去，已放回草稿。" }
 error.no_original: { en: "The original mail cannot be found any more, so it cannot go along. To answer, untick the original; to pass it on, open it again and forward it anew.", zh: "找不到原信了，没法附上它。回复的话，请取消勾选“附上原文”；转发的话，请重新打开原信再转发。" }
-error.unsure: { en: "The connection broke off at the last moment. The mail may have gone out already: look into Sent before you send it again.", zh: "最后一刻断线了，这封信可能已经发出去。重发之前，请先看一眼“已发送”。" }
+error.unsure: { en: "The connection broke off at the last moment. The mail may have gone out already: look into Sent. If it is not there, you can send it again after three minutes.", zh: "最后一刻断线了，这封信可能已经发出去，请先看一眼“已发送”。那里没有的话，三分钟后可以再发一次。" }
 error.network: { en: "No connection: %{m}", zh: "连不上服务器：%{m}" }
 error.offline: { en: "The server cannot be reached.", zh: "连不上你的服务器。" }
 error.badlink: { en: "This is not the address of a mailo server. Paste the whole line it printed.", zh: "这不是 mailo 服务器的地址，请把服务器打印的那一整行粘贴过来" }
@@ -332,6 +340,10 @@ did_find_mail: { en: "Searched", zh: 找邮件 }
 did_read_mail: { en: "Read", zh: 读邮件 }
 did_read_file: { en: "Opened the attachment", zh: 看附件 }
 did_change_mail: { en: "Changed mail", zh: 整理邮件 }
+did_see_calendar: { en: "Looked at the calendar", zh: 看日历 }
+did_add_event: { en: "Prepared an event", zh: 准备日程 }
+did_answer_invitation: { en: "Prepared an answer", zh: 准备答复邀请 }
+did_change_calendars: { en: "Changed the calendars", zh: 改日历 }
 did_list_todos: { en: "Looked at the to-dos", zh: 看待办 }
 did_change_todos: { en: "Changed to-dos", zh: 改待办 }
 did_set_rules: { en: "Changed the rules", zh: 改规则 }
@@ -369,6 +381,12 @@ yes_unstar: { en: "Unstar %{n}", zh: "%{n} 封取消星标" }
 yes_label: { en: "Label %{n}", zh: "给 %{n} 封打标签" }
 yes_unlabel: { en: "Unlabel %{n}", zh: "去掉 %{n} 封的标签" }
 yes_todos: { en: "Change %{n}", zh: "改这 %{n} 条" }
+yes_event: { en: "Add to calendar", zh: "加到日历" }
+yes_invite: { en: "Send invitations", zh: "发出邀请" }
+yes_calendar_add: { en: "Add calendar", zh: "添加日历" }
+yes_calendar_new: { en: "Make calendar", zh: "新建日历" }
+yes_calendar_remove: { en: "Remove from mailo", zh: "从 mailo 移除" }
+yes_calendar_let_go: { en: "Let it go", zh: "不再提醒" }
 yes_rules: { en: "Use these rules", zh: "用这些规则" }
 yes_label_rule: { en: "Save the label", zh: "保存标签" }
 yes_unlabel_all: { en: "Remove the label", zh: "删除标签" }
@@ -376,6 +394,8 @@ no_thanks: { en: "No", zh: "不用" }
 was_archive: { en: "Archived %{n}", zh: "已归档 %{n} 封" }
 was_trash: { en: "Moved %{n} to Trash", zh: "%{n} 封已移到废纸篓" }
 was_done: { en: "Done", zh: "已完成" }
+was_answer: { en: "Answer sent", zh: "已送出答复" }
+was_event: { en: "Sent to the calendar", zh: "已送往日历" }
 was_rules: { en: "Rules updated", zh: "规则已更新" }
 was_declined: { en: "Left as it was", zh: "没有改动" }
 was_passed: { en: "Skipped", zh: "已跳过" }
@@ -480,3 +500,139 @@ keep_mine: { en: "Keep mine", zh: "留我的" }
 gap_left: { en: "Still to be filled in: %{g}. Press Send again to send it anyway.", zh: "还有没填的地方：%{g}。再按一次发送就直接发出。" }
 agent_noticed: { en: "Noticed", zh: "我注意到" }
 did_tick_boxes: { en: "Ticked boxes", zh: 改勾选 }
+invitation: { en: Invitation, zh: 邀请 }
+invite_off: { en: Called off, zh: 已取消 }
+invite_past_changed: { en: "This was changed later. The newest mail about it counts.", zh: "后来改过，以最新的那封信为准。" }
+invite_past_off: { en: "This was called off later.", zh: 后来取消了。 }
+invite_from: { en: "%{who} invites", zh: "%{who} 邀请" }
+invite_me: { en: "invited as %{a}", zh: "以 %{a} 受邀" }
+invite_n: { en: "%{n} people", zh: "共 %{n} 人" }
+invite_untitled: { en: No title, zh: 没有标题 }
+invite_clock: { en: "mailo does not know this time zone. The time is as the mail says it.", zh: "mailo 认不出这个时区，时间是信里原来写的。" }
+invite_only: { en: Only this one of a series, zh: 只改系列里的这一次 }
+invite_all_day: { en: all day, zh: 全天 }
+invite_join: { en: Join online, zh: 加入会议 }
+calendar: { en: Calendar, zh: 日历 }
+calendar_new: { en: New event, zh: 新建日程 }
+calendar_hint: { en: "Friday 3pm paper with Jonas, one hour", zh: "周五下午三点和 Jonas 讨论论文，一小时" }
+calendar_enter: { en: "Press Return to see the whole event", zh: "按回车，看完整内容" }
+calendar_no_time: { en: "No time found. Say a day or an hour.", zh: "没听出时间，说一下哪天或几点" }
+calendar_past: { en: "This time is over", zh: 这个时间已经过去了 }
+calendar_invite: { en: Invite, zh: 邀请 }
+calendar_who: { en: "Who is “%{n}”?", zh: "“%{n}”是谁？" }
+calendar_nobody: { en: "No address known for “%{n}”. Type it above to send an invitation.", zh: "通讯录里没有“%{n}”。要发邀请就在上面填地址" }
+calendar_add: { en: Add to calendar, zh: 加到日历 }
+calendar_send: { en: Send invitations, zh: 发出邀请 }
+calendar_into: { en: "Into the calendar “%{a}”", zh: "加到日历“%{a}”" }
+calendar_todo: { en: New to-do, zh: 新待办 }
+calendar_kind_todo: { en: To-do, zh: 待办 }
+calendar_kind_event: { en: Event, zh: 日程 }
+calendar_hint_todo: { en: "What? “4pm” or “40 minutes” work too", zh: "要做什么？也可以写“四点”“40 分钟”" }
+calendar_hint_slot: { en: "Paper with Jonas, in the library", zh: "和 Jonas 讨论论文，在图书馆" }
+calendar_hint_due: { en: "Work on the paper tomorrow at 3pm", zh: "明天下午三点改论文" }
+calendar_from: { en: From, zh: 开始 }
+calendar_to: { en: Until, zh: 结束 }
+calendar_hour: { en: Time, zh: 几点 }
+calendar_where: { en: Where, zh: 地点 }
+calendar_back: { en: Back, zh: 返回 }
+calendar_todo_from: { en: "From a mail by %{who}", zh: "来自 %{who} 的邮件" }
+calendar_only_you: { en: "Only you see it. It is not sent to any calendar.", zh: "只有你看得到，不会写进任何日历" }
+todo_add: { en: Add to-do, zh: 加到待办 }
+todo_planned: { en: "Planned for %{at}", zh: "安排在 %{at}" }
+todo_unplan: { en: Take off the calendar, zh: 从日历上拿掉 }
+todo_delete: { en: Delete this to-do, zh: 删除这条待办 }
+todo_gone: { en: "To-do deleted: %{t}", zh: "已删除待办：%{t}" }
+created: { en: "“%{s}” is in the calendar", zh: "“%{s}”已加到日历" }
+created_not: { en: "“%{s}” was not added.%{r}", zh: "“%{s}”没有加上。%{r}" }
+calendar_day: { en: Day, zh: 天 }
+calendar_week: { en: Week, zh: 周 }
+calendar_today: { en: Today, zh: 今天 }
+calendar_tomorrow: { en: Tomorrow, zh: 明天 }
+calendar_nothing: { en: Nothing on, zh: 没有日程 }
+calendar_before: { en: Earlier, zh: 往前 }
+calendar_after: { en: Later, zh: 往后 }
+calendar_again: { en: "This did not get into the calendar.", zh: 这条没有加上。 }
+calendar_wait: { en: Not here yet, zh: 还没取到 }
+calendar_now: { en: Updating, zh: 更新中 }
+calendar_part: { en: Not everything arrived, zh: 数据不完整 }
+calendar_at: { en: "As of %{at}", zh: "更新于 %{at}" }
+calendar_mail: { en: Open the mail, zh: 看原信 }
+calendar_people: { en: "%{n} people invited", zh: "邀请了 %{n} 人" }
+calendar_series: { en: Repeats, zh: 会重复 }
+calendar_off: { en: Called off, zh: 已取消 }
+clash: { en: "Overlaps “%{s}” by %{n} minutes", zh: "和“%{s}”重叠 %{n} 分钟" }
+clash_day: { en: "On the same day as “%{s}”", zh: "和“%{s}”在同一天" }
+clash_more: { en: ", and %{n} more", zh: "，另外还有 %{n} 个" }
+clash_none: { en: "Nothing else then in the calendar of %{a}. Other calendars are not connected.", zh: "%{a} 的日历没有冲突，别的日历没有连接。" }
+clash_unsure: { en: "The calendar did not arrive in full, so nobody can say what else is then.", zh: 日历数据不完整，无法判断有没有冲突。 }
+clash_wait: { en: "The calendar of %{a} is not here yet.", zh: "%{a} 的日历还没取到。" }
+clash_at: { en: "As of %{at}.", zh: "更新于 %{at}。" }
+do_accepted: { en: Accept, zh: 接受 }
+do_tentative: { en: Maybe, zh: 待定 }
+do_declined: { en: Decline, zh: 拒绝 }
+did_accepted: { en: Accepted, zh: 已接受 }
+did_tentative: { en: Said maybe, zh: 已答待定 }
+did_declined: { en: Declined, zh: 已拒绝 }
+answer_missing: { en: "It is not in the calendar of %{a}, so it cannot be answered here.", zh: "%{a} 的日历里没有这一条，不能在这里答复。" }
+answer_series: { en: "It repeats. Answer it in the calendar of %{a}.", zh: "这是重复的日程，要到 %{a} 的日历里答复。" }
+answer_mine: { en: "You are the one who invites.", zh: 你是组织者。 }
+answer_off: { en: "It was called off in the calendar of %{a}.", zh: "%{a} 的日历里，这一条已经取消。" }
+answer_other: { en: "The invitation is not to %{a}, so it cannot be answered here.", zh: "受邀的不是 %{a}，不能在这里答复。" }
+answer_moved: { en: "In the calendar it is now %{when}.", zh: "日历里现在的时间是 %{when}。" }
+answer_there: { en: Open the calendar, zh: 打开日历 }
+answer_title: { en: An answer to an invitation, zh: 邀请的答复 }
+responded_accepted: { en: "“%{s}” is accepted", zh: "已接受“%{s}”" }
+responded_tentative: { en: "Said maybe to “%{s}”", zh: "“%{s}”已答待定" }
+responded_declined: { en: "“%{s}” is declined", zh: "已拒绝“%{s}”" }
+responded_not: { en: "The answer to “%{s}” did not go through.%{r}", zh: "对“%{s}”的答复没有成功。%{r}" }
+hours_self: { en: This one, zh: 这个邀请 }
+hours_more: { en: "%{n} more", zh: "还有 %{n} 个" }
+waiting: { en: Invitations waiting for your answer, zh: 等你回答的邀请 }
+repeats_daily: { en: every day, zh: 每天重复 }
+repeats_weekly: { en: every week, zh: 每周重复 }
+repeats_monthly: { en: every month, zh: 每月重复 }
+repeats_yearly: { en: every year, zh: 每年重复 }
+repeats_other: { en: repeats, zh: 会重复 }
+shelves: { en: Calendars, zh: 日历列表 }
+shelf_none: { en: "Add the calendar of a mailbox, or subscribe to one at an address.", zh: "可以加上邮箱的日历，也可以用网址订阅。" }
+shelf_add: { en: "Add calendar…", zh: "添加日历…" }
+shelf_add_title: { en: Add a calendar, zh: 添加日历 }
+shelf_way_box: { en: My mailboxes, zh: 我的邮箱 }
+shelf_way_web: { en: Address, zh: 网址订阅 }
+shelf_way_other: { en: Account, zh: 其他账号 }
+shelf_box_hint: { en: "No new sign-in: mailo uses the password it has for the mail.", zh: "不用重新登录，直接用收信的那个密码。" }
+shelf_do_add: { en: Add, zh: 添加 }
+shelf_subscribe: { en: Subscribe, zh: 订阅 }
+shelf_web_hint: { en: "For holidays, timetables, sports. In Google Calendar the address is under Settings, “Secret address in iCal format”. It can only be looked at.", zh: "适合节假日、课表、赛程。Google 日历的地址在日历设置的“iCal 格式的私密地址”里。只能看，不能改。" }
+shelf_other_hint: { en: "iCloud and Fastmail need an app password. For other servers that speak CalDAV fill in the address as well.", zh: "iCloud 和 Fastmail 要用专用密码。其他支持 CalDAV 的服务器，再填上地址。" }
+shelf_user: { en: Mail address, zh: 邮箱地址 }
+shelf_password: { en: App password, zh: 专用密码 }
+shelf_server: { en: Server (optional), zh: 服务器（可不填） }
+shelf_name: { en: Name, zh: 名称 }
+shelf_name_own: { en: Name (its own if empty), zh: 名称（留空用原名） }
+shelf_reading: { en: "Reading the calendar…", zh: "正在读取日历…" }
+shelf_added: { en: "Added: %{n}", zh: "已添加：%{n}" }
+shelf_published: { en: Subscribed, zh: 订阅 }
+shelf_error: { en: Could not be read the last time, zh: 上次没读到 }
+shelf_read_only: { en: To look at only, zh: 只能看 }
+shelf_show: { en: Show, zh: 显示 }
+shelf_hide: { en: Hide, zh: 隐藏 }
+shelf_only: { en: Show only this one, zh: 只看这个 }
+shelf_edit: { en: "Name and color…", zh: "名称和颜色…" }
+shelf_shown: { en: Shown, zh: 显示 }
+shelf_into: { en: New events go here, zh: 新日程放这里 }
+shelf_choose: { en: "Choose a calendar", zh: 选一个日历 }
+shelf_no_place: { en: "No calendar here takes events yet.", zh: "还没有能写入的日历。" }
+shelf_new: { en: New calendar, zh: 新建日历 }
+shelf_new_in: { en: "In %{a}. It appears there as well.", zh: "建在 %{a}，那边也会有。" }
+shelf_new_page: { en: "Google lets no program make a calendar here. Make it on Google's page; it shows up in mailo within a few minutes.", zh: "Google 不让程序在这里建日历。到 Google 的页面建好，几分钟内会自动出现在 mailo 里。" }
+shelf_open_page: { en: Open Google Calendar, zh: 打开 Google 日历 }
+shelf_make: { en: Make, zh: 新建 }
+shelved: { en: "The calendar “%{s}” is there", zh: "日历“%{s}”已建好" }
+shelved_not: { en: "The calendar “%{s}” was not made.%{r}", zh: "日历“%{s}”没有建成。%{r}" }
+shelf_remove: { en: "Remove this account's calendars…", zh: "移除这个账号的日历…" }
+shelf_unsubscribe: { en: "Unsubscribe…", zh: "取消订阅…" }
+shelf_remove_sure: { en: "Takes the %{n} calendars of %{a} out of mailo. Nothing is deleted there.", zh: "从 mailo 里移除 %{a} 的 %{n} 个日历，那边的不会删。" }
+shelf_unsubscribe_sure: { en: "To have it back, its address is needed again.", zh: "以后想要回来，要重新填一次网址。" }
+shelf_remove_yes: { en: Remove, zh: 移除 }
+list_comma: { en: ", ", zh: "、" }

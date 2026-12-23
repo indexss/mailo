@@ -18,8 +18,9 @@ import tagIcon from "../icons/tag.svg";
 import translateIcon from "../icons/translate.svg";
 import trashIcon from "../icons/trash.svg";
 import unreadIcon from "../icons/unread.svg";
-import { accent, act, agentOpen, attempt, body, clock, current, day, digesting, explain, goBack, hasAi, labelsOf, loadImages, loadsPictures, makeTodo, makingTodo, peek, picked, pickedDrafts, pickedMails, place, say, settings, size, subject, todos, translate, translating, type Address, type Mail } from "../state";
+import { accent, act, agentOpen, around, attempt, body, clock, current, day, digesting, explain, goBack, hasAi, labelsOf, loadImages, loadsPictures, makeTodo, makingTodo, peek, picked, pickedDrafts, pickedMails, place, say, settings, size, subject, todos, translate, translating, type Address, type Mail } from "../state";
 import { Avatar } from "./Avatar";
+import { Invitation } from "./Invitation";
 import { answer, removeDrafts } from "./Compose";
 import { beside, Button, glass, Group, IconButton } from "./kit";
 import { Pill } from "./MailList";
@@ -70,6 +71,9 @@ function Summary(props: { mail: Mail }) {
 function Header(props: { mail: Mail }) {
   const m = () => props.mail;
   const save = (index: number) => attempt(ask("saveAttachment", { id: m().id, index }).then(({ path }) => { say(t("saved_to")); return revealPath(path); }));
+  const invite = () => (body()?.id === m().id ? body()!.body.invite : undefined);
+  /** The calendar file of an invitation is what stands above already. */
+  const files = () => m().attachments.map((file, at) => ({ file, at })).filter((f) => !m().invites || !/^(text\/calendar|application\/ics)$/i.test(f.file.type));
   const loading = signal(false);
   const showImages = async () => {
     loading.set(true);
@@ -92,17 +96,18 @@ function Header(props: { mail: Mail }) {
       <Text class="pt-4 text-[22px] leading-[28px] font-bold text-foreground">{subject(m())}</Text>
       <If when={m().digest && m().digest!.subject !== m().subject}><Text class="pt-0.5 text-[13px] text-muted-foreground">{m().subject}</Text></If>
       <If when={labelsOf(m()).length}><View class="flex-row flex-wrap gap-1.5 pt-2"><Each of={labelsOf(m())}>{(l) => <Pill name={l().name} color={l().color} />}</Each></View></If>
+      <If when={invite()}><Invitation of={invite()!} around={around()?.id === m().id ? around()!.day : null} /></If>
       <Summary mail={m()} />
-      <If when={m().attachments.length}>
+      <If when={files().length}>
         <View class="flex-row flex-wrap gap-2 pb-4">
-          <Each of={m().attachments}>
-            {(a, i) => (
+          <Each of={files()}>
+            {(f) => { const a = () => f().file, i = () => f().at; return (
               <View role="button" testID={`attachment-${i()}`} onPress={() => save(i())} class="h-8 max-w-[280px] flex-row items-center gap-1.5 rounded-lg border border-border px-2.5 hover:bg-muted">
                 <Image src={attachIcon} class="tint-muted-foreground" style={{ width: 14, height: 14 }} />
                 <Text class="shrink text-[12px] text-foreground" style={{ numberOfLines: 1 }}>{a().name}</Text>
                 <Text class="text-[11px] text-muted-foreground">{size(a().size)}</Text>
               </View>
-            )}
+            ); }}
           </Each>
         </View>
       </If>

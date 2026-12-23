@@ -2,15 +2,15 @@ import { accentColor, colorScheme, computed, effect, lifecycle, locale, network,
 import { Window } from "nsh/desktop";
 import { setLocale, t } from "nsh/i18n";
 import { ask, CoreError, onCore, openSample, sample, start } from "./core";
-import type { Account, Action, Address, Body, Briefing, Desk, Draft, Folder, Idea, Label, Language, Look, Mail, Past, ServerState, Settings, Signature, Talk, Todo } from "./core/types";
-import { IMAP_OFF, LOCKED, NO_ORIGINAL, NOT_REGISTERED, SIGN_IN_AGAIN, SIGN_IN_STOPPED, TOO_BIG, TWICE } from "./core/types";
+import type { Account, Action, Address, Answer, Body, Briefing, Calendar, Calendars, Dated, Made, Planned, OneCalendar, Day as Around, Desk, Draft, Folder, Idea, Label, Language, Look, Mail, Past, ServerState, Settings, Signature, Talk, Todo, Undone, Waiting } from "./core/types";
+import { CALENDAR_GONE, CALENDAR_HERE, CHANGED, DEALT_WITH, IMAP_OFF, LOCKED, NO_CALENDARS, NO_ORIGINAL, NOT_A_CALENDAR, NOT_MADE_HERE, NOT_REGISTERED, NOT_SENT, SIGN_IN_AGAIN, SIGN_IN_STOPPED, TOO_BIG, TWICE } from "./core/types";
 import { pictures as samplePictures } from "./data/avatars";
 import { group, type Told } from "./notify";
 import * as notifier from "./notifier";
 import { tidy } from "./svg";
 
-export type { Account, Address, Body, Briefing, Desk, Draft, Folder, Idea, Label, Language, Mail, Past, Settings, Signature, Todo };
-export type Page = Folder | "starred" | "all" | "drafts" | "triage" | "briefing" | "todos";
+export type { Account, Address, Answer, Around, Body, Calendar, Dated, OneCalendar, Made, Planned, Briefing, Desk, Draft, Folder, Idea, Label, Language, Mail, Past, Settings, Signature, Todo, Undone, Waiting };
+export type Page = Folder | "starred" | "all" | "drafts" | "triage" | "briefing" | "todos" | "calendar";
 /** `ids`: a list the agent put together, called `name`. */
 export type Place = { page: Page; account?: string; label?: number; ids?: number[]; name?: string };
 
@@ -94,6 +94,28 @@ const everyIdea = signal<Idea[]>([]);
 export const ideas = () => { const only = settings().views.triage; return everyIdea().filter((i) => !only.length || !i.account || only.includes(i.account)); };
 export function dropIdea(key: string) { everyIdea.update((l) => l.filter((i) => i.key !== key)); attempt(ask("dropIdea", { key })); }
 export const todos = signal<Todo[]>([]);
+/** Invitations in a calendar that no mail here brought. */
+export const waiting = signal<Waiting[]>([]);
+/** The calendars there are, and how each looks. */
+export const shelves = signal<Calendars>({ list: [], offers: [], homes: [], undone: [] });
+// What did not get into a calendar is not lost: the page of the calendar offers it again.
+const refreshShelves = () => { const mine = ++asks.shelves; return ask("calendars", {}).then((c) => { if (mine !== asks.shelves) return; shelves.set(c); const f = c.undone.find((x) => !letGo.has(x.id)) ?? null; if (again()?.id !== f?.id) again.set(f); }, () => {}); };
+/** Counts what was asked: an answer that comes after a later one says how it was before. */
+const asks = { shelves: 0 };
+/** The calendar an event lies in. */
+export const shelfOf = (e: { of: string; calendar: string }) => { const mine = shelves().list.filter((c) => c.of === e.of); return mine.find((c) => c.id === e.calendar) ?? mine[0]; };
+/** Whose calendars they are, in words. */
+export const ownerName = (of: string) => shelves().list.find((c) => c.of === of)?.whose ?? of;
+/** The time the page of the calendar shows, what is in it, and what comes today and tomorrow. */
+export const stretch = signal<{ from: number; to: number } | null>(null);
+export const calendar = signal<Calendar | null>(null);
+export const soonest = signal<Dated[]>([]);
+/** An event that did not get into the calendar. */
+export const again = signal<Undone | null>(null);
+/** Those the person has dealt with, while the core is being told. */
+export const letGo = new Set<string>();
+/** What the calendars say of the time the shown mail invites to. */
+export const around = signal<{ id: number; day: Around | null } | null>(null);
 export const drafts = signal<Draft[]>([]);
 /** The newest of every mailbox the page shows. */
 export const briefings = signal<Briefing[]>([]);
@@ -177,7 +199,7 @@ export function goBack() {
   }, 33);
 }
 
-export const isList = () => !["triage", "briefing", "todos"].includes(place().page);
+export const isList = () => !["triage", "briefing", "todos", "calendar"].includes(place().page);
 const PAGE = 300, MOST = 20_000;
 let limit = PAGE;
 /** Whether the mail server has nothing older for this list, and whether it is being asked, for which list. */
@@ -218,6 +240,7 @@ export async function refresh() {
     unread.set(list.unread);
     pinnedUnread.set(list.pinned);
     todos.set(t);
+    void lookAround();
     drafts.set(d);
     if (isList() && page !== "drafts") {
       mails.set(list.mails);
@@ -262,6 +285,7 @@ export async function refreshState() {
   signatures.set(s.signatures);
   processing.set(s.processing);
   ready.set(true);
+  void refreshShelves();
   void bringBack();
 }
 
@@ -303,6 +327,23 @@ onCore((e) => {
     else if (e.page === "settings") opens.settings();
     else if (e.page) go({ page: e.page as Page, account: e.account });
   } else if (e.event === "error") say(plain(e.message));
+  else if (e.event === "calendars") void refreshShelves();
+  else if (e.event === "shelved") {
+    const text = t(e.ok ? "shelved" : "shelved_not", { s: e.name, r: e.reason ? ` ${e.reason}` : "" });
+    say(text);
+    if (!e.ok && lifecycle() !== "active") void announce({ id: `shelf:${e.name}`.slice(0, 100), title: t("calendar"), subtitle: "", body: text });
+  }
+  else if (e.event === "agenda") { void refreshShelves(); void lookAround(); void lookAhead(); }
+  else if (e.event === "created") {
+    const text = t(e.ok ? "created" : "created_not", { s: e.made.title, r: e.reason ? ` ${e.reason}` : "" });
+    say(text);
+    if (!e.ok && lifecycle() !== "active") void announce({ id: `event:${e.made.title}`.slice(0, 100), title: t("calendar"), subtitle: "", body: text });
+  }
+  else if (e.event === "responded") {
+    const text = t(e.ok ? `responded_${e.answer}` : "responded_not", { s: e.title || t("invite_untitled"), r: e.reason ? ` ${e.reason}` : "" });
+    say(text);
+    if (!e.ok && lifecycle() !== "active") void announce({ id: `answer:${e.title}`.slice(0, 100), title: t("answer_title"), subtitle: "", body: text });
+  }
   else if (e.event === "server") lineIs(e);
   else if (e.event === "stopped") stopped.set(true);
 });
@@ -413,7 +454,7 @@ export function say(text: string, undo?: () => void) {
 /** What the system calls the place where it keeps passwords. */
 export const keeps = () => ({ store: t(platform.os === "macos" ? "store_macos" : platform.os === "windows" ? "store_windows" : "store_linux") });
 export const plain = (message: string) => (message.includes(LOCKED) ? t(platform.os === "macos" ? "error.locked" : "error.locked_ring") : message === TWICE ? t("error.twice") : message === NO_ORIGINAL ? t("error.no_original") : OURS[message] ? t(OURS[message]) : message);
-const OURS: Record<string, "error.sign_in_again" | "error.imap_off" | "error.not_registered" | "error.too_big" | "error.sign_in_stopped"> = { [SIGN_IN_AGAIN]: "error.sign_in_again", [IMAP_OFF]: "error.imap_off", [NOT_REGISTERED]: "error.not_registered", [TOO_BIG]: "error.too_big", [SIGN_IN_STOPPED]: "error.sign_in_stopped" };
+const OURS: Record<string, "error.not_sent" | "error.sign_in_again" | "error.imap_off" | "error.not_registered" | "error.too_big" | "error.sign_in_stopped" | "error.no_calendars" | "error.not_a_calendar" | "error.calendar_here" | "error.calendar_gone" | "error.changed" | "error.dealt_with" | "error.not_made_here"> = { [NOT_SENT]: "error.not_sent", [NO_CALENDARS]: "error.no_calendars", [NOT_A_CALENDAR]: "error.not_a_calendar", [CALENDAR_HERE]: "error.calendar_here", [CALENDAR_GONE]: "error.calendar_gone", [CHANGED]: "error.changed", [DEALT_WITH]: "error.dealt_with", [NOT_MADE_HERE]: "error.not_made_here", [SIGN_IN_AGAIN]: "error.sign_in_again", [IMAP_OFF]: "error.imap_off", [NOT_REGISTERED]: "error.not_registered", [TOO_BIG]: "error.too_big", [SIGN_IN_STOPPED]: "error.sign_in_stopped" };
 export const lineError = (kind?: string | null) => t(`error.${(LINE.has(kind ?? "") ? kind : "offline") as "offline"}`);
 const LINE = new Set(["offline", "badlink", "openline", "badkey", "oldserver", "newserver", "taken", "notmoved", "busy", "gone"]);
 export function explain(e: unknown): string {
@@ -445,6 +486,30 @@ export function search(text: string) {
 
 /** Forged mail and spam never load pictures by themselves: that would tell their senders someone is there. */
 export const loadsPictures = (m: Mail) => pictured() && m.folder !== "spam" && m.verified !== false;
+/** Asks what the calendars know: of the shown mail's time, and which invitations came without a mail. */
+async function lookAround() {
+  const b = body(), mine = ++arounds;
+  await Promise.all([
+    ask("waiting", {}).then((w) => { if (mine === arounds) waiting.set(w); }, () => {}),
+    b?.body.invite && ask("day", { mail: b.id, ahead: ahead(b.body.invite.when) }).then((day) => { if (mine === arounds && body()?.id === b.id) around.set({ id: b.id, day }); }, () => {}),
+  ]);
+}
+/** An answer that comes after a later one says how it was before. */
+let arounds = 0;
+/** Fills the page of the calendar. */
+export async function lookAhead() {
+  const s = stretch(), mine = ++aheads;
+  if (!s || place().page !== "calendar") return;
+  const today = new Date().setHours(0, 0, 0, 0), after = new Date(today);
+  after.setDate(after.getDate() + 2);
+  const [c, near] = await Promise.all([ask("calendar", s), ask("calendar", { from: today, to: after.getTime(), quiet: true })]).catch(() => []);
+  if (!c || !near || stretch() !== s || mine !== aheads) return;
+  calendar.set(c);
+  soonest.set(near.events);
+}
+let aheads = 0;
+/** How far this clock is ahead of UTC then, for summer and winter differ. */
+const ahead = (w: NonNullable<Body["invite"]>["when"]) => -new Date("start" in w ? w.start : "day" in w ? `${w.day}T12:00:00` : Date.now()).getTimezoneOffset();
 let turn = 0;
 async function show(m: Mail, pictures = loadsPictures(m)) {
   const mine = ++turn;
@@ -452,7 +517,8 @@ async function show(m: Mail, pictures = loadsPictures(m)) {
   const put = (b: Body) => { if (mine === turn && current()?.id === m.id) body.set({ id: m.id, body: b }); };
   const b = await ask("body", how);
   put(b);
-  if (b.remoteImages && pictures && mine === turn) put(await ask("images", how));
+  if (b.invite && mine === turn) void lookAround();
+  if (b.remoteImages && pictures && mine === turn) put({ ...(await ask("images", how)), ...(b.invite ? { invite: b.invite } : {}) });
 }
 export async function openMail(m: Mail, quiet = false) {
   current.set(m);
@@ -609,6 +675,8 @@ export const weekdayName = (n: number) => (chinese() ? WEEK.zh[n].slice(1) : WEE
 export const monthName = (n: number) => (chinese() ? `${n}月` : MONTH[n - 1]);
 export const yearName = (n: number) => (chinese() ? `${n}年` : String(n));
 export const day = (d: Date) => (chinese() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getDate()} ${MONTH[d.getMonth()]}`);
+/** With its year, where that is another one. */
+export const date = (d: Date) => (d.getFullYear() === new Date().getFullYear() ? day(d) : chinese() ? `${yearName(d.getFullYear())}${day(d)}` : `${day(d)} ${d.getFullYear()}`);
 export const clock = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 export const weekday = (d: Date) => WEEK[chinese() ? "zh" : "en"][d.getDay()];
 export function when(ms: number): string {

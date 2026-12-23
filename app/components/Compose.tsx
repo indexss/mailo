@@ -74,7 +74,7 @@ export const answerCurrent = (how: "reply" | "all" | "forward") => { const m = i
 
 // ---- people
 
-function People(props: { id: string; label: string; value: Address[]; onChange: (v: Address[]) => void; onMore?: () => void; focus?: boolean; /** Takes in what is typed but not yet a person. */ onReady?: (commit: () => void) => void }) {
+export function People(props: { id: string; label: string; value: Address[]; onChange: (v: Address[]) => void; onMore?: () => void; focus?: boolean; /** Takes in what is typed but not yet a person. */ onReady?: (commit: () => void) => void }) {
   const text = signal("");
   const hints = signal<Address[]>([]);
   const at = signal(0);

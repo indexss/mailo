@@ -79,7 +79,7 @@ export function serve(o: Options) {
     // A server lives by the clock of the person, not by its own.
     const zone = store.get<string>("zone", "");
     if (zone) process.env.TZ = zone;
-    const h = new Host(store, secrets, emit, o.demo, { ...o.engine, outbox });
+    const h = new Host(store, secrets, emit, o.demo, { note: o.demo ? undefined : (line) => log(line), ...o.engine, outbox });
     h.start();
     return h;
   };

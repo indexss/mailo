@@ -34,7 +34,7 @@ bun test ./core/test > logs/core.txt 2>&1 &
 runs="${runs:-} $!"
 if [ $os = linux ]; then
   # Every test there has a screen of its own, so they need not wait for each other.
-  for f in App compose agent welcome pages settings test/panel; do window $f.test.tsx & runs="${runs:-} $!"; done
+  for f in App compose agent welcome pages settings calendar test/panel; do window $f.test.tsx & runs="${runs:-} $!"; done
   [ "${1:-}" = quick ] || { window look.test.tsx & runs="${runs:-} $!"; }
   nsh test test/pick.test.tsx > logs/pick.txt 2>&1 & runs="${runs:-} $!"
 else
@@ -42,7 +42,7 @@ else
 runs="${runs:-} $!"
 (window App.test.tsx; window compose.test.tsx; window ime.test.tsx) &
 runs="${runs:-} $!"
-(window agent.test.tsx; window welcome.test.tsx) &
+(window agent.test.tsx; window welcome.test.tsx; window calendar.test.tsx) &
 runs="${runs:-} $!"
 (window pages.test.tsx; window settings.test.tsx) &
 runs="${runs:-} $!"
@@ -54,6 +54,6 @@ if [ "${1:-}" != quick ]; then
 fi
 echo "types: $(tail -1 logs/types.txt)"
 echo "core: $(grep -E '^ *[0-9]+ (pass|fail)' logs/core.txt | tr -s ' \n' ' ')"
-for f in App agent pages settings compose welcome ime pick panel look speed; do [ -f "logs/$f.txt" ] && echo "$f: $(tail -1 "logs/$f.txt")"; done
+for f in App agent pages settings calendar compose welcome ime pick panel look speed; do [ -f "logs/$f.txt" ] && echo "$f: $(tail -1 "logs/$f.txt")"; done
 grep -hE -A3 '^✗|^\(fail\)|^error [^:]' logs/*.txt | head -60
 true

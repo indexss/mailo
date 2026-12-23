@@ -10,7 +10,7 @@ import type { ServerState } from "./types";
 import { MailError } from "./wire";
 
 /** What may be asked twice when the line broke before the answer came. */
-const AGAIN = new Set(["state", "list", "body", "images", "ideas", "talk", "drafts", "todos", "contacts", "briefing", "countBetween", "complete", "sync"]);
+const AGAIN = new Set(["state", "list", "body", "images", "ideas", "talk", "drafts", "todos", "contacts", "briefing", "countBetween", "complete", "sync", "day", "waiting", "calendar", "planEvent", "calendars"]);
 type Waiting = { q: Question; done: (a: Answer) => void; sent: boolean; timer?: ReturnType<typeof setTimeout> };
 export const offline = () => new MailError("There is no connection to the server", "offline");
 

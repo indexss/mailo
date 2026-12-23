@@ -1,4 +1,4 @@
-import { effect, Image, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
+import { effect, Image, openUrl, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { DatePicker, Input, type CalendarEntry } from "nsh/base";
 import { t } from "nsh/i18n";
 import { ask } from "../core";
@@ -6,15 +6,17 @@ import calendarIcon from "../icons/calendar.svg";
 import chevronIcon from "../icons/chevron.svg";
 import closeIcon from "../icons/close.svg";
 import refreshIcon from "../icons/refresh.svg";
-import { accent, accounts, act, agentOpen, attempt, boxName, boxOf, briefings, chooseView, colorOf, day, deadline, doneShown, explain, glow, hasAi, ideas, keepPast, monthName, openFrom, pastOf, putAway, refresh, settings, showDone, spared, subject, tick, todos, triage, weekday, weekdayName, when, yearName, type Briefing, type Desk, type Mail, type Todo } from "../state";
+import { accent, accounts, act, agentOpen, attempt, boxName, boxOf, briefings, chooseView, colorOf, day, deadline, doneShown, explain, glow, hasAi, ideas, keepPast, monthName, openFrom, ownerName, pastOf, putAway, refresh, settings, showDone, spared, subject, tick, todos, triage, waiting, weekday, weekdayName, when, yearName, type Briefing, type Desk, type Mail, type Todo, type Waiting } from "../state";
+import { Answers } from "./Around";
 import { Avatar } from "./Avatar";
 import { IdeaRow } from "./Ideas";
+import { span } from "./Invitation";
 import { beside, Button, Chip, Field, IconButton, task, Tick } from "./kit";
 import { Prose } from "./Prose";
 import { openRules, openSettings } from "./Settings";
 
 /** How every calendar here is drawn. */
-const CALENDAR = {
+export const CALENDAR = {
   firstDayOfWeek: 1,
   popupClass: "rounded-xl border border-border bg-popover p-3 shadow-lg",
   headerClass: "flex-row items-center justify-between pb-1",
@@ -274,7 +276,7 @@ export function Letter() {
 // ---- to-dos
 
 /** Until when: a date and an hour to read, and to press for another. A day without an hour lasts until its end. */
-function Due(props: { todo: Todo }) {
+export function Due(props: { todo: Todo }) {
   const END = "23:59";
   const open = signal(false);
   const value = signal<string | null>(null);
@@ -329,11 +331,27 @@ function Item(props: { todo: Todo }) {
       <View class="flex-1 pl-3">
         <Text class="text-[14px] leading-[20px]" classList={{ "text-foreground": !props.todo.done, "text-muted-foreground line-through": props.todo.done }}>{props.todo.text}</Text>
         <If when={props.todo.from}><View role="button" testID={`todo-mail-${props.todo.id}`} class="flex-row items-center self-start" onPress={() => attempt(openFrom(`todo-${props.todo.id}`, props.todo.mail!))}><Dot account={props.todo.account ?? ""} /><Text class="text-[12px] leading-[17px] text-muted-foreground hover:underline">{props.todo.from}</Text></View></If>
+        <If when={props.todo.at && !props.todo.done}><Text testID={`todo-at-${props.todo.id}`} class="text-[12px] leading-[17px] text-muted-foreground tabular-nums">{t("todo_planned", { at: span(props.todo.at!) })}</Text></If>
       </View>
       <If when={props.todo.due || !props.todo.done}><Due todo={props.todo} /></If>
       <View role="button" testID={`todo-remove-${props.todo.id}`} accessibilityLabel={t("delete")} onPress={() => attempt(ask("removeTodo", { id: props.todo.id }))} class="h-5 w-6 items-center justify-center opacity-0 group-hover:opacity-100">
         <Image src={closeIcon} class="tint-muted-foreground" style={{ width: 13, height: 13 }} />
       </View>
+      <Rule />
+    </View>
+  );
+}
+
+/** An invitation that is in a calendar while no mail here brought it. */
+function Asked(props: { one: Waiting }) {
+  const w = () => props.one;
+  return (
+    <View testID={`waiting-${w().id}`} class="-mx-3 gap-1 px-3 py-2.5">
+      <Text class="text-[14px] leading-[20px] text-foreground">{w().title || t("invite_untitled")}</Text>
+      <Text class="text-[12px] leading-[17px] text-muted-foreground">{[span(w().when), w().where, w().organizer && t("invite_from", { who: w().organizer!.name })].filter(Boolean).join("  ·  ")}</Text>
+      <If when={!w().series} else={
+        <View class="flex-row flex-wrap items-baseline gap-x-2"><Text class="text-[12px] leading-[18px] text-muted-foreground">{t("answer_series", { a: ownerName(w().of) })}</Text><If when={w().web}><Text role="button" testID={`waiting-there-${w().id}`} class="text-[12px] leading-[18px]" style={{ color: accent() }} onPress={() => void openUrl(w().web!)}>{t("answer_there")}</Text></If></View>
+      }><View class="pt-1"><Answers id={w().id} of={w().of} event={w().id} calendar={w().calendar} sight={w().sight} /></View></If>
       <Rule />
     </View>
   );
@@ -346,7 +364,12 @@ export function Todos() {
   const done = () => todos().filter((x) => x.done);
   return (
     <Sheet desk="todos">
-      <Text class="pb-3 text-[22px] leading-[28px] font-bold text-foreground">{t(open().length ? "todos" : "no_todos")}</Text>
+      <Text class="pb-3 text-[22px] leading-[28px] font-bold text-foreground">{t(open().length || waiting().length ? "todos" : "no_todos")}</Text>
+      <If when={waiting().length}>
+        <Text testID="waiting" class="text-[13px] font-semibold text-muted-foreground">{t("waiting")}</Text>
+        <Each of={waiting()} key={(w) => w.id}>{(w) => <Asked one={w()} />}</Each>
+        <View class="h-4" />
+      </If>
       <Each of={open()} key={(x) => x.id}>{(x) => <Item todo={x()} />}</Each>
       <View class="flex-row items-center py-2.5">
         <View class="size-[18px] rounded-[5px] border border-dashed border-tertiary" />

@@ -5,6 +5,7 @@ import { t } from "nsh/i18n";
 import { ask } from "../core";
 import searchIcon from "../icons/search.svg";
 import sparkle from "../icons/sparkle.svg";
+import calendarIcon from "../icons/calendar.svg";
 import starFill from "../icons/star-fill.svg";
 import closeIcon from "../icons/close.svg";
 import { accent, accounts, attempt, boxOf, cards, colorOf, current, drafts, folderName, gist, go, label, inView, isList, keysHeld, labels, labelsOf, mails, more, openMail, peek, pick, pickAll, picked, pickedDrafts, pickedMails, pinnedUnread, plain, place, query, reaching, hasAi, sayTo, search, subject, total, when, type Draft, type Mail } from "../state";
@@ -63,6 +64,7 @@ function Row(props: { mail: Mail; focused: boolean; next?: number }) {
           <Avatar of={props.mail.avatar} size={look().avatar} />
           <Text class="flex-1 pl-0.5 font-semibold" classList={strong()} style={{ numberOfLines: 1, fontSize: look().title }}>{name()}</Text>
           <If when={cards() === 0}><Each of={tags()}>{(l) => <View class="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: l().color }} />}</Each></If>
+          <If when={props.mail.invites}><Image testID={`invites-${props.mail.id}`} src={calendarIcon} accessibilityLabel={t("invitation")} classList={{ "tint-white": lit(), "tint-muted-foreground": !lit() }} style={{ width: 12, height: 12 }} /></If>
           <If when={props.mail.starred}><Image src={starFill} style={{ width: 11, height: 11, tintColor: lit() ? "#ffffff" : "#ffb300" }} /></If>
           <If when={accounts().length > 1 && !place().account}><Text testID={`box-of-${props.mail.id}`} class="shrink text-[11.5px]" classList={quiet()} style={{ numberOfLines: 1, maxWidth: 110 }}>{boxOf(props.mail.account)}</Text></If>
           <Text class="shrink-0 pl-1 text-[11.5px]" classList={quiet()}>{when(props.mail.date)}</Text>

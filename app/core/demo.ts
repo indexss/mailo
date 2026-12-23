@@ -3,7 +3,7 @@ import { mails } from "../data/mails";
 import type { Thought } from "./ai";
 import type { Row, Store } from "./store";
 import type { Turn } from "./ai";
-import type { Api, Block, Digest, Language, Question, Signature } from "./types";
+import type { Api, Block, Digest, Happening, Language, Question, Signature } from "./types";
 
 type Words = { points: string[]; recall: string; todo?: string };
 /** `due`: the next such weekday (0 Sunday) after `weeks` whole weeks, and the hour. */
@@ -69,7 +69,7 @@ export function seedDemo(store: Store, copies = 1) {
     for (let c = 0; c < copies; c++) mails.forEach((m, i) => {
       const x = extras[i];
       const account = emails[m.account];
-      const attachments = i === 0 ? [{ name: "Mietvertrag.pdf", type: "application/pdf", size: 184_320, content: Buffer.alloc(0), cid: null }] : [];
+      const attachments = i === 0 ? [{ name: "Mietvertrag.pdf", type: "application/pdf", size: 184_320, content: Buffer.alloc(0), cid: null }] : i === 1 ? [meeting(account, c)] : [];
       const { id } = store.add(account, "inbox", null, { from: { name: (!zh && IN_ENGLISH[m.name]) || m.name, email: m.email }, replyTo: [], to: [{ name: "me", email: account }], cc: i === 1 ? [{ name: "Jonas Fischer", email: "jonas@mit.example" }] : [], subject: m.original, date: 0, messageId: `<${c}.${i}@sample>`, references: "", text: m.body.join("\n\n"), html: m.html ?? null, attachments, headers: new Map() },
         { unread: !!x.unread, starred: !!x.starred, verified: m.authenticated !== false, partial: false, date: now - (x.minutes + c * 4 * DAY) * 60_000 });
       for (const lang of ["en", "zh"] as Language[]) {
@@ -88,6 +88,35 @@ export function seedDemo(store: Store, copies = 1) {
   kept(emails.Gmail, "/Uni/Thesis", "Helen Park", "helen@mit.example", "Comments on chapter 2", "I left comments in the margins. The argument in section 2.3 needs one more example.", 24);
   kept(emails.Gmail, "/Travel", "Deutsche Bahn", "noreply@bahn.example", "Your ticket Berlin – Hamburg", "Your ticket is attached. Have a good trip.", 40);
   store.db.query("UPDATE mails SET snippet = trim(snippet)").run();
+}
+
+/** What an account's own calendars hold, or one somebody publishes. `me`: the mailbox they belong to, which is invited to some of it. */
+export function sampleShelf(web: boolean, me?: string): Happening[] {
+  const one = (calendar: string, id: string, title: string, when: Happening["when"], where = ""): Happening => ({ id, calendar, uid: id, title, when, where, organizer: null, invited: [], mine: !web, answer: "own", off: false, free: "day" in when, series: false });
+  const hours = (day: number, at: string, long: number) => { const start = new Date(coming({ day, at })).getTime(); return { start, end: start + long * 3_600_000 }; };
+  if (web) return [one("", "holiday", "Public holiday", { day: coming({ day: 4 }), until: coming({ day: 5 }) })];
+  // The same every week, so that there is something on whenever somebody looks; `day` counts from Monday.
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const weekly = (calendar: string, id: string, title: string, day: number, from: number, long: number, where = "") => [-1, 0, 1, 2, 3].map((w): Happening => {
+    const d = new Date(monday); d.setDate(d.getDate() + 7 * w + day);
+    const start = d.setHours(Math.floor(from), (from % 1) * 60);
+    return { ...one(calendar, `${id}#${w}`, title, { start, end: start + long * 3_600_000 }, where), uid: id, series: true };
+  });
+  return [one("personal", "dentist", "Dentist", hours(2, "09:30", 1)), one("personal", "dinner", "Dinner with Mia", hours(3, "19:00", 2)), one("family", "parents", "Parents visit", hours(6, "11:00", 3)),
+    ...weekly("personal", "plan", "Plan the week", 0, 9, 1), ...weekly("personal", "statistics", "Statistics", 0, 14, 1.5, "Hall 3"), ...weekly("personal", "statistics-2", "Statistics", 2, 9.5, 1.5, "Hall 3"), ...weekly("personal", "climbing", "Climbing", 3, 18, 2), ...weekly("personal", "thesis", "Thesis", 4, 9.5, 2.5, "Library"),
+    ...weekly("family", "market", "Market", 5, 9, 1), ...weekly("family", "swimming", "Swimming lesson", 1, 16, 1), ...weekly("family", "call", "Call home", 6, 18, 0.5),
+    ...(me ? [{ ...one("personal", "group-meeting-0@university.example", "Group meeting", hours(4, "15:00", 1), "Room 4-231"), organizer: { name: "Prof. Helen Moore", email: "h.moore@university.example" }, invited: [me], mine: false, answer: "open" as const }, one("personal", "seminar", "Seminar", hours(4, "14:00", 1.25))] : [])];
+}
+
+/** The invitation in the mail about the group meeting. */
+function meeting(account: string, copy: number) {
+  const start = new Date(coming({ day: 4, at: "15:00" })), utc = (d: Date) => d.toISOString().replace(/[-:]|\.\d+/g, "");
+  start.setDate(start.getDate() - copy * 7);
+  const content = Buffer.from(["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", `UID:group-meeting-${copy}@university.example`, "SEQUENCE:1", `DTSTAMP:${utc(new Date())}`, `DTSTART:${utc(start)}`, "DURATION:PT1H", "SUMMARY:Group meeting", "LOCATION:Room 4-231",
+    "ORGANIZER;CN=Prof. Helen Moore:mailto:h.moore@university.example", `ATTENDEE;CN=me:mailto:${account}`, "ATTENDEE;CN=Jonas Fischer:mailto:jonas@mit.example", "ATTENDEE;CN=Prof. Helen Moore:mailto:h.moore@university.example", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+  return { name: "invite.ics", type: "text/calendar", size: content.length, content, cid: null };
 }
 
 function coming({ day, at, weeks = 0 }: NonNullable<Extra["due"]>): string {

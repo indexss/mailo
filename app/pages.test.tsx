@@ -130,7 +130,7 @@ test("to-dos show one mailbox or all, the most urgent first, each with its deadl
   expect(on()).toEqual(["Gmail"]);
   await app.press("box-all");
   await app.waitUntil(() => on().join() === "全部");
-  expect(app.texts().filter((x) => /^\d+月\d+日 周.( \d\d:\d\d)?$/.test(x)).length).toBe(4);
+  expect(app.texts().filter((x) => /^(\d+年)?\d+月\d+日 周.( \d\d:\d\d)?$/.test(x)).length).toBe(4);
   // One without a deadline comes last and can be given one.
   await app.type("new-todo", "买牛奶");
   await app.submit("new-todo");

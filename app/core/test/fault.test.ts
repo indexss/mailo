@@ -389,8 +389,8 @@ test("looks here first, asks the servers when nothing is here or when told to, a
   expect(away).toContain("Ancient");
   expect(away).toContain("mail servers were searched too");
   expect(both).toContain("mail servers were searched too");
-  // One more login serves both searches.
-  expect(o.server.commands.filter((c) => c === "LOGIN")).toHaveLength(1);
+  // Two more logins at most serve both searches, which go on at the same time.
+  expect(o.server.commands.filter((c) => c === "LOGIN").length).toBeLessThanOrEqual(2);
   expect(o.events.some((e) => e.event === "talk" && e.items.some((i) => i.kind === "did" && i.at === "server"))).toBe(true);
 }, 15_000);
 
@@ -410,11 +410,12 @@ test("a server that never answers a search holds nothing else up, and stop is st
   o.steps.splice(0, 9, () => ({ calls: [["find_mail", { from: "nobody" }]] }));
   o.engine.say({ text: "一", past: { "me@x.org": 5 }, look: {} });
   await until(() => o.server.commands.filter((c) => /SEARCH/.test(c)).length === 2);
-  expect(o.server.sockets.size).toBe(before + 1);
+  expect(o.server.sockets.size).toBeGreaterThan(before);
   o.engine.stopTalk();
   expect(o.engine.talk().busy).toBe(false);
-  // The connection of the search is cut, the others stay.
-  await until(() => o.server.sockets.size === before);
+  // The connection of the search is cut, the others stay; one that had nothing to do rests for the next question.
+  const pool = () => (o.engine as any).finders.get("me@x.org");
+  await until(() => pool().n === pool().free.length && o.server.sockets.size <= before + 1);
   expect(o.engine.talk().items.findLast((i) => i.kind === "did")).toMatchObject({ state: "failed" });
   // The time for one question is used up: no more searching there, and the model is told.
   o.server.commands = [];
@@ -422,6 +423,37 @@ test("a server that never answers a search holds nothing else up, and stop is st
   expect(said(await o.say("二")).at(-1)).toContain("did not finish in time");
   expect(o.server.commands.some((c) => /SEARCH/.test(c))).toBe(false);
 });
+
+test("what only reads goes on at the same time, and a mailbox that lets nobody in is not knocked at again", async () => {
+  const notes: string[] = [];
+  const three = ["helen", "nobody", "noone"].map((from) => ["find_mail", { from }] as [string, object]);
+  const o = await office("anthropic", (m) => old(m, 230), [() => ({ calls: three }), (r) => ({ text: JSON.stringify(r.map((x) => x.content)) })]);
+  (o.engine as any).options.note = (l: string) => notes.push(l);
+  const real = o.engine.bring.bind(o.engine);
+  let now = 0, most = 0;
+  o.engine.bring = async (...p) => { most = Math.max(most, ++now); await Bun.sleep(100); try { return await real(...p); } finally { now--; } };
+  const [helen, ...others] = JSON.parse(said(await o.say("一")).at(-1)!);
+  expect(most).toBe(3);
+  // Each answer belongs to its question.
+  expect(helen).toContain("Ancient");
+  for (const x of others) expect(x).toContain("No mail fits");
+  sound(o.bodies.at(-1).messages);
+  // The letterheads are fetched once for all three.
+  expect(o.server.commands.filter((c) => /FETCH 1:\* .*HEADER\.FIELDS \(FROM TO/.test(c)).length).toBeLessThanOrEqual(2);
+  // Only times are written down.
+  expect(notes.some((l) => /^servers searched in \d+ ms: mailbox 1 inbox/.test(l))).toBe(true);
+  expect(notes.some((l) => /^assistant: model \d+ ms, tools \d+ ms \(find_mail/.test(l))).toBe(true);
+  expect(notes.join()).not.toMatch(/helen|x\.org/i);
+  o.engine.bring = real;
+  (o.engine as any).dropFinder("me@x.org");
+  o.server.password = "changed";
+  o.server.commands = [];
+  expect(await o.engine.bring(["me@x.org"], { from: "a" }, 5)).toEqual(["me@x.org"]);
+  const tries = o.server.commands.length;
+  expect(tries).toBeGreaterThan(0);
+  expect(await o.engine.bring(["me@x.org"], { from: "b" }, 5)).toEqual(["me@x.org"]);
+  expect(o.server.commands).toHaveLength(tries);
+}, 15_000);
 
 test("Gmail's own answer is believed; other servers are looked through by hand", async () => {
   for (const gmail of [true, false]) {

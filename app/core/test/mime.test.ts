@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { build, decodeWords, htmlToText, parse, parseAddresses } from "../mime";
+import { build, decodeWords, htmlToText, parse, parseAddresses, reachable } from "../mime";
 import { folderName, tokens } from "../wire";
 
 const lines = (s: string) => s.replace(/\n/g, "\r\n");
@@ -85,4 +85,9 @@ test("folder names and IMAP answers", () => {
   expect(folderName.encode("其他文件夹/归档")).toBe("&UXZO1mWHTvZZOQ-/&X1JoYw-");
   expect(folderName.decode("&UXZO1mWHTvZZOQ-/&X1JoYw-")).toBe("其他文件夹/归档");
   expect(tokens(['* 1 FETCH (UID 5 FLAGS (\\Seen) X "a \\"b\\" (c" BODY[] ', Buffer.from("raw)"), ")"])).toEqual(["*", "1", "FETCH", ["UID", "5", "FLAGS", ["\\Seen"], "X", 'a "b" (c', "BODY[]", Buffer.from("raw)")]]);
+});
+
+test("an address that others would read as another one is none", () => {
+  for (const x of ["pat(work)@example.org", "a[b]@example.org", "a;b@example.org", "a:b@example.org", 'a"b@example.org']) expect(reachable(x)).toBeNull();
+  for (const x of ["pat+work@example.org", "o'neil@example.org", "a.b_c-d=e@example.org", '"pat(work)"@example.org']) expect(reachable(x)).toBe(x);
 });
