@@ -14,7 +14,7 @@ main() {
   zip=mailo-macos-$arch.zip
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  echo "Downloading mailo for $arch…"
+  echo "Downloading mailo for ${arch}…"
   curl -fL --progress-bar -o "$work/$zip" "$from/$zip" || stop "the download failed."
   curl -fsSL -o "$work/$zip.sha256" "$from/$zip.sha256" || stop "the download failed."
   (cd "$work" && shasum -a 256 -c "$zip.sha256" >/dev/null 2>&1) || stop "the download is damaged. Please run this again."
