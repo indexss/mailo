@@ -3,3 +3,8 @@ bin/
 logs/
 out/
 .DS_Store
+
+# Notes for the agents that work on mailo
+AGENTS.md
+CLAUDE.md
+HANDOFF.md
