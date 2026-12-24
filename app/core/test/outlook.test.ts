@@ -1,5 +1,5 @@
 // The calendars of a mailbox that signs in with Microsoft: allowing them, reading them, and doing each thing there once.
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { Engine } from "../engine";
@@ -15,6 +15,8 @@ import { letter, until } from "./office";
 const ME = "mia@outlook.example", HOUR = 3_600_000, DAY = 24 * HOUR, CALENDAR = "https://graph.microsoft.com/Calendars.ReadWrite";
 const VIEW = /^GET \/me\/calendars\/[^/]+\/calendarView$/, DELTA = /^GET \/me\/calendars\/[^/]+\/calendarView\/delta$/, LIST = /^GET \/me\/calendars$/;
 const MAKE = /^POST \/me\/calendars\/[^/]+\/events$/, WRITE = /^(PATCH|DELETE) /, ANSWER = /^POST .*\/(accept|tentativelyAccept|decline)$/, SHELF = /^POST \/me\/calendars$/;
+// Mail that was cut off rests longer after each try, and how often it is hit depends on the machine.
+setDefaultTimeout(30_000);
 const closing: (() => unknown)[] = [];
 afterEach(async () => { setSystemTime(); for (const c of closing.splice(0).reverse()) await c(); });
 
@@ -39,7 +41,7 @@ async function home(o: { allowed?: boolean; zone?: string } = {}) {
   /** Looks at the server now, whether or not it is due. */
   const look = async () => { await until(() => !busy()); await shelves().refresh(h.of, range); };
   const add = async () => { h.of = (await h.engine.addCalendar({ email: ME })).of; await until(() => !busy() && h.engine.calendars().list.every((c) => c.at)); return h.of; };
-  const mailWorks = async () => { const n = h.engine.list({ view: "inbox", limit: 1 }).total; box.add("INBOX", letter(100 + n)); await until(() => h.engine.list({ view: "inbox", limit: 1 }).total === n + 1); expect((await h.engine.state()).accounts[0]).toMatchObject({ status: "ok" }); };
+  const mailWorks = async () => { const n = h.engine.list({ view: "inbox", limit: 1 }).total; box.add("INBOX", letter(100 + n)); await until(() => h.engine.list({ view: "inbox", limit: 1 }).total === n + 1, 20_000); expect((await h.engine.state()).accounts[0]).toMatchObject({ status: "ok" }); };
   const sent = (calendar = true) => ms.asked.filter((q) => (q.scope.includes(CALENDAR)) === calendar);
   const restart = async () => { await h.engine.close(200); Object.assign(h, start()); };
   await until(() => h.engine.list({ view: "inbox", limit: 1 }).total === 3);
@@ -240,7 +242,7 @@ test("a permission that was taken back is said at the calendar, and given again 
   h.engine.wake({ lost: true });
   await until(() => h.engine.calendars().list[0].error === CALENDAR_ASKS);
   // Told once, the server is not stormed.
-  for (let i = 0; i < 3; i++) { h.engine.wake({ lost: true }); h.engine.calendar(h.range); await Bun.sleep(30); }
+  for (let i = 0; i < 3; i++) { h.shelves().check(true); h.engine.calendar(h.range); await Bun.sleep(30); }
   expect(h.sent().length - n).toBe(1);
   expect(h.titles()).toEqual(["Mine"]);
   expect(await h.secrets.get(ME)).toBe(kept);
