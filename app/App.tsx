@@ -14,18 +14,19 @@ import { Sidebar } from "./components/Sidebar";
 import { Button } from "./components/kit";
 import { sample } from "./core";
 import trayIcon from "./icons/tray.svg";
-import { accent, accounts, act, agentOpen, cards, chooseCards, cutOff, go, inView, isList, notice, opens, peek, place, ready, server, setWidth, showWindow, shown, stopped, useSample, widths } from "./state";
+import { accent, accounts, act, agentOpen, cards, chooseCards, cutOff, go, installed, inView, isList, lookForUpdate, notice, opens, peek, place, ready, server, setWidth, showWindow, shown, stopped, update, useSample, widths } from "./state";
 
 function menus() {
   effect(() => {
     const mac = platform.os === "macos";
     const line = { type: "separator" as const };
     const setup: MenuItem = { label: t("settings_menu"), shortcut: "mod+,", onSelect: () => openSettings() };
-    const none = !inView();
+    const none = !inView(), newer = update().fresh?.version;
+    const fresh: MenuItem[] = installed() ? [{ label: newer ? t("update_to", { v: newer }) : t("update_menu"), onSelect: () => { openSettings("general"); void lookForUpdate(); } }] : [];
     Menu.setApplicationMenu([
       mac
-        ? { label: "mailo", submenu: [{ role: "about" }, line, setup, line, { role: "hide" }, { role: "hideOthers" }, { role: "showAll" }, line, { role: "quit" }] }
-        : { label: "mailo", submenu: [setup, line, { role: "quit" }] },
+        ? { label: "mailo", submenu: [{ role: "about" }, ...fresh, line, setup, line, { role: "hide" }, { role: "hideOthers" }, { role: "showAll" }, line, { role: "quit" }] }
+        : { label: "mailo", submenu: [setup, ...fresh, line, { role: "quit" }] },
       { label: t("edit"), submenu: [{ role: "undo" }, { role: "redo" }, line, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
       { label: t("view_menu"), submenu: [
         ...(["inbox", "triage", "briefing", "todos", "calendar"] as const).map((page, i) => ({ label: t(page), shortcut: `mod+${i + 1}`, onSelect: () => go({ page }) })), line,
@@ -109,6 +110,7 @@ function App() {
         <View testID="notice" class="absolute flex-row items-center gap-3 self-center rounded-full border border-border bg-popover px-4 shadow-lg" style={{ bottom: 22, height: 36, maxWidth: 640 }}>
           <Text class="shrink text-[13px] text-foreground" style={{ numberOfLines: 1 }}>{stopped() ? t("core_gone") : notice()?.text ?? lineState()}</Text>
           <If when={notice()?.undo}><Text role="button" testID="undo" class="text-[13px] font-medium" style={{ color: accent() }} onPress={() => notice()?.undo?.()}>{t("undo")}</Text></If>
+          <If when={notice()?.more}><Text role="button" testID="notice-more" class="text-[13px] font-medium" style={{ color: accent() }} onPress={() => notice()?.more?.()}>{t("notice_more")}</Text></If>
         </View>
       </If>
     </View>
@@ -126,7 +128,7 @@ if (platform.os === "linux") {
     menu: [{ label: t("open_mailo"), onSelect: showWindow }, { label: t("compose"), onSelect: newMail }, { type: "separator" }, { label: t("quit"), onSelect: () => Application.quit() }],
   }));
 }
-opens.settings = () => openSettings();
+opens.settings = openSettings;
 
 mount(() => (
   <Window id="main" open={shown()} onOpenChange={({ open }) => shown.set(open)} title="mailo" titleBar={{ style: "hidden", height: 52, controlsOffset: { x: 19, y: 19 } }} backdrop="sidebar" defaultSize={platform.os === "macos" ? { width: 1180, height: 760 } : { width: 1240, height: 800 }} minSize={{ width: 860, height: 520 }}>

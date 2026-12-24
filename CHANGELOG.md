@@ -1,10 +1,40 @@
 # Changelog
 
-What is new in each version of mailo, newest first. The line that installs mailo also updates it:
+What is new in each version of mailo, newest first. From 0.3.1 on mailo can update itself. The line that installs it also updates it:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/indexss/mailo/main/install.sh | sh
 ```
+
+## 0.3.1 (2026-12-24)
+
+mailo finds the events in your mail, reminds you before they start, and can now update itself.
+
+### New
+
+- **Events from your mail.** When a mail settles a dinner, a meeting or a flight, the event stands above the mail with its time and place. Add it with one press, change it first, or close it for good. Nothing goes into your calendar by itself. For older mail you choose the mailboxes and how far back to look.
+- **Reminders before events.** 15 minutes before, unless you choose other times: for all calendars, for one calendar or for a single event. You can also be reminded again in 5 minutes.
+- **Change and delete events** in mailo, in the calendars you can write to.
+- **More calendars.** Mailboxes you sign in to with your browser can show their calendar too. You allow it once, on your provider's own page.
+- **Updates inside mailo.** It looks for a new version once a day, tells you what is new, and installs it when you say so, but never while you are writing a mail.
+
+### Better
+
+- The to-do of a mail stands right below its summary, in full. Tick it off, change its date or delete it there.
+- Click a calendar's name to see its next events and go straight to one.
+- The assistant can do all of this for you as well. It asks before it changes three or more to-dos at once, and before it changes or deletes an event.
+
+### Fixed
+
+- In a narrow settings window, the line about how fast a mailbox gets its mail is no longer cut off.
+- Signing in with the browser no longer fails when another program happens to use the same port.
+
+### Good to know
+
+- To get from 0.3.0 to this version, run the install line from the README once more. After that mailo can do it itself. After an update macOS may ask once for your Keychain password.
+- Reminders appear only while mailo is running.
+- Repeating events, and events somebody else invited you to, cannot be changed in mailo yet.
+- Some companies and schools do not let other apps read their calendars.
 
 ## 0.3.0 (2026-12-23)
 

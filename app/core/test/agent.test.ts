@@ -3,8 +3,8 @@ import { seedDemo } from "../demo";
 import { Engine } from "../engine";
 import { memory } from "../secrets";
 import { Store } from "../store";
-import { check, TOOLS } from "../tools";
-import type { TalkItem } from "../types";
+import { carry, check, TOOLS } from "../tools";
+import { CALENDAR_ASKS, type TalkItem } from "../types";
 import { ca, type FakeMail } from "./fake";
 import { chase, letter, office, running, sound, until } from "./office";
 
@@ -102,6 +102,143 @@ test("finds by meaning, and reads a whole conversation", async () => {
   ], (q) => (q.system.includes("by meaning") ? { ids: [...JSON.parse(q.user).filter((m: any) => m.subject === "Heizung").map((m: any) => m.id), 777] } : null));
   const items = await say("暖气");
   expect(items.filter((i) => i.kind === "wrong")).toEqual([]);
+});
+
+test("adding, finishing and reopening three to-dos together waits for confirmation", async () => {
+  const { engine, steps, say, plan, rest } = await office("anthropic", chase, []);
+  const open = engine.addTodo({ text: "交房租" })!;
+  const done = engine.addTodo({ text: "订车票" })!;
+  engine.setTodo({ id: done, done: true });
+  const todos = () => Object.fromEntries(engine.todos().map((t) => [t.text, t.done]));
+  const before = todos();
+  steps.push(() => ({ calls: [["change_todos", { title: "改三条待办", add: [{ text: "买菜" }], change: [{ todo: open, done: true }, { todo: done, done: false }] }]] }));
+  await say("加上买菜，交房租已完成，重新打开订车票");
+  expect(todos()).toEqual(before);
+  const p = plan();
+  expect(p).toMatchObject({ state: "waiting", plan: { do: "todos" } });
+  expect(p.plan.items).toHaveLength(3);
+  engine.decide({ item: p.id, ids: p.plan.items.filter((i) => i.id !== done).map((i) => i.id) });
+  await rest();
+  expect(todos()).toEqual({ 买菜: false, 交房租: true, 订车票: true });
+  engine.undo({ item: p.id });
+  expect(todos()).toEqual(before);
+});
+
+for (const action of ["add", "finish", "reopen"]) test(`the person can decline a request to ${action} three to-dos`, async () => {
+  const { engine, steps, say, plan, rest } = await office("anthropic", chase, []);
+  const add = ["交房租", "订车票", "买菜"].map((text) => ({ text }));
+  const change = action === "add" ? [] : add.map((item) => {
+    const todo = engine.addTodo(item)!;
+    if (action === "reopen") engine.setTodo({ id: todo, done: true });
+    return { todo, done: action === "finish" };
+  });
+  const before = engine.todos();
+  steps.push(() => ({ calls: [["change_todos", { title: "三条待办", ...(action === "add" ? { add } : { change }) }]] }));
+  await say("处理这三条待办");
+  expect(engine.todos()).toEqual(before);
+  expect(plan()).toMatchObject({ state: "waiting", plan: { do: "todos" } });
+  engine.decide({ item: plan().id, ids: null });
+  await rest();
+  expect(plan().state).toBe("declined");
+  expect(engine.todos()).toEqual(before);
+});
+
+test("finishing the whole list waits for confirmation and can be undone", async () => {
+  const { engine, steps, say, plan, rest } = await office("anthropic", chase, []);
+  for (const text of ["交房租", "订车票", "买菜", "取快递"]) engine.addTodo({ text });
+  const before = engine.todos();
+  const change = before.map((t) => ({ todo: t.id, done: true }));
+  steps.push(() => ({ calls: [["change_todos", { title: "全部完成", change }]] }));
+  await say("把所有待办标为已完成");
+  expect(engine.todos()).toEqual(before);
+  const p = plan();
+  expect(p).toMatchObject({ state: "waiting", plan: { do: "todos" } });
+  engine.decide({ item: p.id, ids: p.plan.items.map((i) => i.id) });
+  await rest();
+  expect(engine.todos()).toEqual(before.map((t) => ({ ...t, done: true })));
+  engine.undo({ item: p.id });
+  expect(engine.todos()).toEqual(before);
+});
+
+test("two to-dos change at once and can be undone together", async () => {
+  const { engine, steps, say } = await office("anthropic", chase, []);
+  const todo = engine.addTodo({ text: "交房租" })!;
+  const before = engine.todos();
+  steps.push(() => ({ calls: [["change_todos", { title: "改两条待办", add: [{ text: "买菜" }], change: [{ todo, done: true }] }]] }));
+  const items = await say("加上买菜，交房租已完成");
+  expect(engine.todos()).toMatchObject([{ text: "买菜", done: false }, { text: "交房租", done: true }]);
+  const did = items.find((i) => i.kind === "did" && i.tool === "change_todos")!;
+  expect(did).toMatchObject({ state: "done", undo: true });
+  engine.undo({ item: did.id });
+  expect(engine.todos()).toEqual(before);
+});
+
+const addTodos = (...texts: string[]): [string, object] => ["change_todos", { title: texts.join("、"), add: texts.map((text) => ({ text })) }];
+
+test("splitting a batch across calls in one turn still asks before the first change", async () => {
+  const { engine, say, rest } = await office("anthropic", chase, [
+    () => ({ calls: [addTodos("甲"), addTodos("乙"), addTodos("丙", "丁")] }),
+  ]);
+  const items = await say("加上甲乙丙丁");
+  expect(engine.todos()).toEqual([]);
+  const plans = items.filter((i) => i.kind === "plan" && i.state === "waiting" && i.plan.do === "todos");
+  expect(plans.length).toBeGreaterThan(0);
+  for (const p of plans) if (p.kind === "plan") engine.decide({ item: p.id, ids: p.plan.items.map((i) => i.id) });
+  await rest();
+  expect(engine.todos().map((t) => t.text).sort()).toEqual(["甲", "乙", "丙", "丁"].sort());
+});
+
+test("the two immediate to-dos are counted across rounds and start over with the next question", async () => {
+  const { engine, say, plan, rest, steps } = await office("anthropic", chase, [
+    () => ({ calls: [addTodos("甲", "乙")] }),
+    () => ({ calls: [addTodos("丙", "丁")] }),
+  ]);
+  await say("加上甲乙丙丁");
+  expect(engine.todos().map((t) => t.text).sort()).toEqual(["甲", "乙"].sort());
+  expect(plan()).toMatchObject({ state: "waiting", plan: { do: "todos" } });
+  engine.decide({ item: plan().id, ids: null });
+  await rest();
+  steps.push(() => ({ calls: [addTodos("戊"), addTodos("己"), addTodos("戊")] }));
+  await say("再加戊和己");
+  expect(engine.todos().map((t) => t.text).sort()).toEqual(["甲", "乙", "戊", "己"].sort());
+});
+
+test("confirming additions skips a mail that got a to-do while waiting", async () => {
+  let answer = "";
+  const { engine, store, say, plan, rest, steps, id } = await office("anthropic", chase, []);
+  const mails = [1, 2, 3].map((n) => id(`Statement ${n}`));
+  const at = { day: "2027-01-12", start: "10:00", end: "11:00" };
+  const add = mails.map((mail, i) => ({ mail, text: `账单 ${i + 1}`, ...(i === 1 ? { at } : {}) }));
+  steps.push(() => ({ calls: [["change_todos", { title: "三份账单", add }]] }), (r) => { answer = r[0].content; return { text: "好" }; });
+  await say("这三份账单都加到待办");
+  const p = plan();
+  store.addTodo("已经记下", null, mails[0]);
+  const before = engine.todos();
+  engine.decide({ item: p.id, ids: p.plan.items.map((i) => i.id) });
+  await rest();
+  expect(plan()).toMatchObject({ state: "done", n: 2, undo: true });
+  expect(answer).toContain(`mail #${mails[0]}`);
+  expect(answer).toContain("open to-do");
+  expect(engine.todos().map((t) => t.text).sort()).toEqual(["已经记下", "账单 2", "账单 3"].sort());
+  expect(engine.todos().find((t) => t.mail === mails[1])?.at?.start).toBe(new Date("2027-01-12T10:00").getTime());
+  expect(engine.todos().find((t) => t.mail === mails[2])?.at).toBeNull();
+  engine.undo({ item: p.id });
+  expect(engine.todos()).toEqual(before);
+});
+
+test("there is nothing to undo if the only chosen mail already has a to-do", async () => {
+  const { engine, store, say, plan, rest } = await office("anthropic", chase, [
+    () => ({ calls: [["change_todos", { title: "三条待办", add: [1, 2, 3].map((mail) => ({ mail, text: `账单 ${mail}` })) }]] }),
+  ]);
+  await say("把这三封加到待办");
+  const p = plan();
+  store.addTodo("已添加", null, 1);
+  const before = engine.todos();
+  engine.decide({ item: p.id, ids: [p.plan.items.find((i) => i.mail === 1)!.id] });
+  await rest();
+  expect(plan()).toMatchObject({ state: "done", n: 0 });
+  expect(plan().undo).toBeFalsy();
+  expect(engine.todos()).toEqual(before);
 });
 
 test("a stated preference changes the rules at once, and can be taken back", async () => {
@@ -375,4 +512,98 @@ test("the assistant looks after sample calendars: names, colors, and a new one",
   expect(change.run(h, { new_in: box, name: "Sport", color: "#34c759" })).toMatchObject({ plan: { do: "calendar_new", title: "Sport" }, work: { make: { of: mine.of, name: "Sport" } } });
   await engine.makeCalendar({ of: mine.of, name: "Sport", color: "#34c759" });
   expect(engine.calendars().list.find((x) => x.name === "Sport")).toMatchObject({ of: mine.of, may: true, color: "#34c759" });
+});
+
+test("mailo is brought up to date only where it can be, and only after a yes", async () => {
+  const { engine, bodies, events, plan, rest, say } = await office("anthropic", chase, [
+    () => ({ text: "ok" }),
+    () => ({ calls: [["about_app", {}], ["update_app", { do: "check" }]] }),
+    (r) => { expect(JSON.parse(r[0].content).mailo_itself).toEqual({ installed: "0.3.0", newer: "0.4.0", notes: "- One" }); return { calls: [["update_app", { do: "install" }]] }; },
+    (r) => { expect(r[0].content).toContain("confirmed"); return { text: "好" }; },
+  ]);
+  const offered = () => bodies.at(-1).tools.some((t: any) => t.name === "update_app"), told = () => events.filter((e) => e.event === "update");
+  await say("更新一下");
+  expect(offered()).toBe(false);
+  engine.say({ text: "更新一下", past: { "me@x.org": 5 }, look: { update: { installed: "0.3.0", newer: "0.4.0", notes: "- One" } } });
+  await rest();
+  expect(offered()).toBe(true);
+  expect(plan()).toMatchObject({ state: "waiting", plan: { do: "update", title: "mailo 0.4.0", lines: [{ mark: "-", text: "0.3.0" }, { mark: "+", text: "0.4.0" }] } });
+  expect(told()).toEqual([{ event: "update" }]);
+  engine.decide({ item: plan().id, ids: [] });
+  // The very version the card showed.
+  expect(told().at(-1)).toEqual({ event: "update", install: "0.4.0" });
+  expect(plan().state).toBe("done");
+  await rest();
+});
+
+test("a version nobody knows yet is looked for, not put to the person", async () => {
+  const { engine, events, plan, rest } = await office("anthropic", chase, [
+    () => ({ calls: [["update_app", { do: "install" }]] }),
+    (r) => { expect(r[0].content).toContain("nothing is installed"); return { text: "好" }; },
+  ]);
+  engine.say({ text: "更新一下", past: { "me@x.org": 5 }, look: { update: { installed: "0.3.0" } } });
+  await rest();
+  expect(plan()).toBeUndefined();
+  expect(events.filter((e) => e.event === "update")).toEqual([{ event: "update" }]);
+});
+
+test("where mailo may not replace itself the person is led to the page, not asked for a yes", async () => {
+  const { engine, events, plan, rest } = await office("anthropic", chase, [
+    () => ({ calls: [["update_app", { do: "install" }]] }),
+    (r) => { expect(r[0].content).toContain("nothing is installed"); expect(r[0].content).toContain("page to download"); return { text: "好" }; },
+  ]);
+  engine.say({ text: "更新一下", past: { "me@x.org": 5 }, look: { update: { installed: "0.3.0", newer: "0.4.0", by_hand: true } } });
+  await rest();
+  expect(plan()).toBeUndefined();
+  expect(events.filter((e) => e.event === "update")).toEqual([{ event: "update" }]);
+});
+
+test("a Microsoft calendar can be asked for, and who has to allow it is said", async () => {
+  const store = new Store(":memory:");
+  seedDemo(store);
+  const told: any[] = [], engine = new Engine(store, memory(), (e) => told.push(e), { demo: true } as never), box = store.accounts()[0].email;
+  running.push({ engine });
+  const all = engine.calendars.bind(engine);
+  engine.calendars = () => { const c = all(); return { ...c, offers: c.offers.map((o) => (o.email === box ? { ...o, microsoft: true as const } : o)) }; };
+  engine.addCalendar = async () => { throw Object.assign(new Error(CALENDAR_ASKS), { kind: "login" }); };
+  const h = { engine, store, past: Object.fromEntries(store.accounts().map((a) => [a.email, 30])), look: {} } as never, change = TOOLS.find((t) => t.name === "change_calendars")!;
+  expect(change.description).toContain("the first time the person has to allow the calendar themselves");
+  const { work } = change.run(h, { add_mailbox: box }) as { work: Parameters<typeof carry>[1] };
+  const done = carry(h, work, []);
+  expect(done.content).toContain("Only the person can do that");
+  done.after!();
+  await until(() => told.some((e) => e.event === "error" && e.message === CALENDAR_ASKS));
+  // Any other mailbox says nothing of it.
+  const other = change.run(h, { add_mailbox: all().offers.find((o) => o.email !== box)!.email }) as { work: Parameters<typeof carry>[1] };
+  expect(carry(h, other.work, []).content).not.toContain("Microsoft");
+});
+
+test("calendar reminders change only on this computer and undo just that rule", async () => {
+  const { say, engine, events } = await office("anthropic", chase, [
+    () => ({ calls: [["change_reminders", { timed: [30, 15, 15], days: [0] }]] }),
+  ]);
+  const items = await say("提前 15 和 30 分钟提醒我，全天日程当天早上提醒");
+  const did = items.find((i) => i.kind === "did" && i.tool === "change_reminders")!;
+  expect(events.filter((e) => e.event === "look").at(-1)).toMatchObject({ look: { reminder: { key: "all", rule: { timed: [15, 30], days: [0] } } } });
+  engine.undo({ item: did.id });
+  expect(events.filter((e) => e.event === "look").at(-1)).toEqual({ event: "look", look: { reminder: { key: "all", rule: {} } } });
+});
+
+test("calendar reminders target a named calendar or one unambiguous occurrence", async () => {
+  const store = new Store(":memory:");
+  seedDemo(store);
+  const engine = new Engine(store, memory(), () => {}, { demo: true } as never);
+  running.push({ engine });
+  const { of } = await engine.addCalendar({ email: engine.calendars().offers[0].email });
+  const tool = TOOLS.find((t) => t.name === "change_reminders")!, look = {}, h = { engine, store, look } as never;
+  expect(check(tool.input_schema, { timed: [17] })).toContain("one of");
+  tool.run(h, { calendar: "Personal", timed: [] });
+  const from = Date.now(), to = from + 7 * 86_400_000;
+  const event = engine.calendar({ from, to, quiet: true }).events.find((e) => e.title === "Plan the week" && "start" in e.when && e.when.start >= from)!;
+  const d = new Date((event.when as { start: number }).start), day = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+  tool.run(h, { title: event.title, day, timed: [5] });
+  expect(look).toEqual({ reminders: { [JSON.stringify([of, "personal"])]: { timed: [] }, [JSON.stringify([of, "personal", event.id])]: { timed: [5] } } });
+  expect(() => tool.run(h, { title: event.title, days: [0], day })).toThrow("all-day");
+  expect(() => tool.run(h, { title: "Unknown", day, timed: [0] })).toThrow("single");
+  expect(() => tool.run(h, { snooze: true })).toThrow("one event");
 });

@@ -77,6 +77,54 @@ test("a label looked for in one mailbox tells the AI nothing of another", async 
   expect(seen.join()).not.toContain("secret@z.org");
 });
 
+test("a to-do taken off by a slip comes back as it was, and nothing is learnt from the slip", async () => {
+  const { engine, store, id } = await office("anthropic", (m) => { m.add("INBOX", letter(1)); }, [], (q) => (sorts(q) ? digest(q, { todo: "回信", due: "2026-12-30" }) : null));
+  await until(() => engine.todos().length === 1);
+  const [was] = engine.todos();
+  expect(was.mail).toBe(id("Mail 1"));
+  engine.removeTodo({ id: was.id });
+  expect(engine.todos({ all: true })).toEqual([]);
+  expect(store.habits("p1@example.org")).toHaveLength(1);
+  engine.setTodo({ id: was.id, done: false });
+  expect(engine.todos()).toEqual([was]);
+  expect(store.habits("p1@example.org")).toEqual([]);
+  // One that was done comes back done.
+  engine.setTodo({ id: was.id, done: true });
+  engine.removeTodo({ id: was.id });
+  engine.setTodo({ id: was.id, done: true });
+  expect(engine.todos()).toEqual([{ ...was, done: true }]);
+});
+
+test("taking back a removal takes back only what that removal taught", async () => {
+  const { engine, store, id } = await office("anthropic", (m) => { m.add("INBOX", letter(1)); }, [], (q) => (sorts(q) ? digest(q, {}) : q.system.includes("wants a to-do") ? { todo: "回信", due: null } : null));
+  await until(() => store.digested().length === 1);
+  const mail = id("Mail 1"), habits = () => store.db.query("SELECT * FROM habits ORDER BY id").all();
+  // Made by hand: that was learnt, and is so again.
+  const { id: a } = await engine.makeTodo({ id: mail });
+  const wanted = habits();
+  expect(wanted).toMatchObject([{ what: "todo" }]);
+  engine.removeTodo({ id: a });
+  expect(habits()).toEqual([]);
+  engine.setTodo({ id: a, done: false });
+  expect(habits()).toEqual(wanted);
+  // Another to-do of the mail that was meant to go stays a thing learnt.
+  engine.removeTodo({ id: a });
+  const b = store.addTodo("第二条", null, mail);
+  engine.removeTodo({ id: b });
+  const dropped = habits();
+  expect(dropped).toMatchObject([{ what: "drop", note: "第二条" }]);
+  const c = store.addTodo("第三条", null, mail);
+  engine.removeTodo({ id: c });
+  expect(habits()).toMatchObject([{ what: "drop", note: "第三条" }]);
+  engine.setTodo({ id: c, done: false });
+  expect(habits()).toEqual(dropped);
+  // What was forgotten in between does not come back.
+  engine.removeTodo({ id: c });
+  engine.setMemory({ forget: true });
+  engine.setTodo({ id: c, done: false });
+  expect(habits()).toEqual([]);
+});
+
 test("taking a label back leaves nothing to learn from, and forgetting forgets the examples", async () => {
   const { engine, store, id } = await office("anthropic", (m) => { m.add("INBOX", letter(1)); m.add("INBOX", letter(2)); }, []);
   const { id: label } = engine.saveLabel({ name: "L", color: "#ff9f0a", rule: "r" });

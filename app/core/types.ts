@@ -25,7 +25,13 @@ export type Digest = {
   rule: string | null;
   /** What a person who wrote it waits to hear from the user, or null. Missing on summaries from before mailo asked for it. */
   reply?: string | null;
+  /** What it fixes for a day or an hour, at most three. Missing on summaries from before mailo looked for it. */
+  events?: Settled[];
 };
+/** An event an ordinary mail settles, without an invitation. */
+export type Settled = { title: string; when: Made["when"]; where: string; /** The day, and the hour if there is one, as the mail says it: YYYY-MM-DDTHH:MM. */ said?: string };
+/** The same as it is offered beside the mail. `there`: it is in a calendar already. */
+export type Offered = Omit<Settled, "said"> & { key: string; there: boolean };
 
 /** An event somebody invites to by mail, or calls off (`off`), as the mail says it. Times are in milliseconds; a whole day is a date, `until` is the day after the last. `says`: on a clock mailo cannot place. */
 export type Invite = { uid: string; sequence: number; stamp: number; off: boolean; title: string; when: { start: number; end: number } | { day: string; until: string } | { says: string }; where: string;
@@ -33,7 +39,7 @@ export type Invite = { uid: string; sequence: number; stamp: number; off: boolea
   link?: string; organizer: Address | null; invited: Address[]; repeats?: "daily" | "weekly" | "monthly" | "yearly" | "other"; /** One time of a series: when it was to be at first. */ only?: string };
 
 /** An event in a calendar that mailo reads. `answer`: "open" waits for the person's, "own" needs none. `free`: it takes no time. */
-export type Happening = { id: string; calendar: string; uid: string; title: string; when: { start: number; end: number } | { day: string; until: string }; where: string; link?: string; /** Its page in the calendar's own program. */ web?: string; organizer: Address | null; invited: string[]; mine: boolean; answer: "open" | "accepted" | "tentative" | "declined" | "own"; off: boolean; free: boolean; series: boolean; /** Where a calendar server keeps it. */ file?: string; };
+export type Happening = { id: string; calendar: string; uid: string; title: string; when: { start: number; end: number } | { day: string; until: string }; where: string; link?: string; /** Its page in the calendar's own program. */ web?: string; organizer: Address | null; invited: string[]; mine: boolean; answer: "open" | "accepted" | "tentative" | "declined" | "own"; off: boolean; free: boolean; series: boolean; /** Where a calendar server keeps it. */ file?: string; fileTag?: string; };
 /** The hours around an invitation in the calendars of one address (`of`), and what of it lies at the same time. */
 export type Day = { from: number; to: number; /** The invitation is for whole days. */ whole: boolean; start: number; end: number; of: string;
   blocks: { title: string; start: number; end: number; answer: Happening["answer"]; free: boolean }[]; /** Titles of what lasts the whole day. */ all: string[];
@@ -46,17 +52,21 @@ export type Day = { from: number; to: number; /** The invitation is for whole da
   may: boolean; why?: "missing" | "series" | "mine" | "off" | "other" };
 export type Answer = "accepted" | "tentative" | "declined";
 /** An event on the page of the calendar. `people`: how many are invited; `mail`: the one that brought it. */
-export type Dated = Omit<Happening, "invited" | "mine" | "file"> & { account: string; of: string; people: number; mail?: number; sight: string; may: boolean; why?: Day["why"] };
+export type Dated = Omit<Happening, "invited" | "mine" | "file" | "fileTag"> & { account: string; of: string; people: number; mail?: number; sight: string; /** Only for an event the person can change. */ revision?: string; may: boolean; why?: Day["why"] };
+export type EventEdit = Pick<Happening, "title" | "where" | "when">;
+export type EventChange = { of: string; calendar: string; event: string; revision: string } & ({ edit: EventEdit } | { remove: true });
 /** An event the person wants to have, out of their own words. */
 export type Made = { title: string; when: Happening["when"]; where: string; people: Address[] };
 /** The same before they agreed to it. `of`: whose calendar; `unclear`: people whose address is not certain, with those it may be; `past`: it is over already. */
 export type Planned = Made & { of: string; calendar: string; unclear: { name: string; maybe: Address[] }[]; clash: { title: string; minutes: number }[]; past: boolean };
 /** `at`: when the oldest part of it was read. */
 export type Calendar = { events: Dated[]; sure: boolean; at: number | null; asking: boolean };
+/** The next events of one calendar, or with `past` its last ones, the latest first. */
+export type Near = { events: Dated[]; past: boolean };
 /** One calendar. `of` and `id` name it: whose, and which of theirs. `kind`: on the server of an account, or a file somebody publishes. */
 export type OneCalendar = { of: string; id: string; name: string; /** The account it belongs to, or the site it comes from. */ whose: string; color: string; hidden: boolean; /** Whether events can be put into it; `into`: new ones go there. */ may: boolean; into: boolean; kind: "account" | "web"; at: number | null; /** Why it could not be read the last time. */ error?: string };
 /** `offers`: mailboxes here whose calendars can be added without another password. */
-export type Calendars = { list: OneCalendar[]; offers: { email: string; name: string }[]; /** Accounts, and how a new calendar is made there: by mailo, or on a page of theirs (`page`). */ homes: { of: string; whose: string; page?: string }[]; /** Events that did not get into a calendar, to be offered again. */ undone: Undone[] };
+export type Calendars = { list: OneCalendar[]; offers: { email: string; name: string; /** The person allows it on Microsoft's page. */ microsoft?: true }[]; /** Accounts, and how a new calendar is made there: by mailo, or on a page of theirs (`page`). */ homes: { of: string; whose: string; page?: string; microsoft?: true }[]; /** Events that did not get into a calendar, to be offered again. */ undone: Undone[] };
 export type Undone = { id: string; made: Made & { of: string; calendar?: string }; reason: string };
 /** An invitation that waits for an answer and came with no mail that is here. */
 export type Waiting = Pick<Happening, "id" | "calendar" | "title" | "when" | "where" | "organizer" | "web" | "series"> & { of: string; sight: string };
@@ -178,6 +188,12 @@ export type Api = {
   ideas(p: {}): Idea[];
   /** The user wants none of it, or has done it. */
   dropIdea(p: { key: string }): null;
+  /** The events a mail settles that are still to come and were not let go. */
+  offered(p: { id: number }): Offered[];
+  /** Offers one of them no more. `back`: offers it again. */
+  letGo(p: { id: number; key: string; back?: boolean }): null;
+  /** Looks for events in mails that were summarized before mailo did so, as far back as the person said. */
+  findEvents(p: Past): null;
   /** `past`: the mail the AI may look through for ideas, once a day. `now`: at once. */
   setIdeas(p: { past: Past; now?: boolean }): null;
   /** `dark`: with its colors turned for a dark window. */
@@ -191,14 +207,18 @@ export type Api = {
   /** What lies between two times in all calendars; `quiet`: without asking for what is old. */
   calendar(p: { from: number; to: number; quiet?: boolean }): Calendar;
   /** Understands an event in the person's own words. `quick`: by rules alone, while they still type. Null: there is no time in it. */
-  planEvent(p: { text: string; quick?: boolean; /** The hours the person marked. Their words may still move it, unless `hold`. */ slot?: { start: number; end: number }; hold?: boolean }): Planned | null;
+  planEvent(p: { text: string; quick?: boolean; /** The hours the person marked. Their words may still move it, unless `hold`. */ slot?: { start: number; end: number }; hold?: boolean; /** The whole days it is on, whatever their words say. */ whole?: { day: string; until: string } }): Planned | null;
+  changeEvent(p: EventChange): null;
   /** Puts it into the calendar; those invited get an invitation. */
-  createEvent(p: Made & { of: string; calendar?: string; /** The one that did not get there, and is tried again. */ undone?: string }): null;
+  createEvent(p: Made & { of: string; calendar?: string; /** The one that did not get there, and is tried again. */ undone?: string; /** The mail that settles it. */ from?: { id: number; key: string } }): null;
   /** An event that did not get into the calendar is offered no more. */
   forgetEvent(p: { id: string }): null;
   calendars(p: {}): Calendars;
-  /** Adds the calendars of a mailbox that is here (`email`), of another account (`user`, `password`, and `server` where it is not known), or one published at an address (`url`). Tells their names. */
-  addCalendar(p: { email?: string; user?: string; password?: string; server?: string; url?: string; name?: string }): { of: string; names: string[] };
+  /** When something is on in one calendar, also a hidden one: what is already known here. */
+  near(p: { of: string; id: string }): Near;
+  /** Adds the calendars of a mailbox that is here (`email`), of another account (`user`, `password`, and `server` where it is not known), or one published at an address (`url`). Tells their names.
+   *  `microsoft`: the sign-in with which the person has just allowed the calendar of that mailbox. For one whose calendars are here it renews the permission. */
+  addCalendar(p: { email?: string; user?: string; password?: string; server?: string; url?: string; name?: string; microsoft?: { user: string; refresh: string; /** An account of their own, not one of work or school. */ personal?: boolean } }): { of: string; names: string[] };
   /** Makes a new calendar in an account, on its server. */
   makeCalendar(p: { of: string; name: string; color?: string }): null;
   /** How a calendar looks here; nothing changes on its server. An empty name brings its own back. */
@@ -220,7 +240,8 @@ export type Api = {
   saveDraft(p: Draft): { id: number; updated: number; apart: boolean };
   drafts(p: {}): Draft[];
   deleteDrafts(p: { ids: number[] }): null;
-  todos(p: {}): Todo[];
+  /** `all`: of every mailbox, whichever the page of to-dos shows. */
+  todos(p: { all?: boolean }): Todo[];
   addTodo(p: { text: string; due?: string | null; at?: { start: number; end: number } | null }): number | null;
   /** Makes a to-do out of a mail; `old` when there already is one. */
   makeTodo(p: { id: number }): { id: number; text: string; due: string | null; old: boolean };
@@ -282,13 +303,16 @@ export type Api = {
 };
 /** `refused`: it answers, but not to this window; `reason` says why. */
 export type ServerState = { address: string | null; state: "here" | "connected" | "connecting" | "refused"; reason?: string };
+/** Minutes before a timed event, days before an all-day event at 9 am. An empty list means off. */
+export type Reminder = { timed?: number[]; days?: number[]; later?: { start: number; at: number } };
+export type Reminders = Record<string, Reminder>;
 /** How the window looks and behaves. The window keeps this itself and tells the agent; the agent asks for changes with a `look` event. */
-export type Look = { interface_language?: Language | "system"; card_size?: "small" | "medium" | "large"; notifications?: boolean; load_pictures?: boolean; completion?: boolean; names?: Record<string, string> };
+export type Look = { interface_language?: Language | "system"; card_size?: "small" | "medium" | "large"; notifications?: boolean; reminders?: Reminders; reminder?: { key: string; rule: Reminder }; load_pictures?: boolean; completion?: boolean; /** Of mailo itself, where it can bring itself up to date. */ update?: { installed: string; newer?: string; notes?: string; /** It may not replace itself where it lies: the person gets the newer one from its page. */ by_hand?: true }; names?: Record<string, string> };
 export type PlanItem = { id: number; mail?: number; title: string; note: string; from?: string; account?: string; date?: number; picked: boolean;
   /** What happens to this to-do. */
   todo?: { done?: boolean; remove?: boolean; due?: string | null; text?: string; /** When they mean to do it. */ at?: { start: number; end: number } | null } };
 /** Something the agent wants to do and the user has to confirm: lines of text that come or go, and a list to choose from. */
-export type Plan = { do: Exclude<Action, "keep"> | "label" | "unlabel" | "todos" | "rules" | "label_rule" | "unlabel_all" | "event" | "invite" | "answer" | "calendar_add" | "calendar_new" | "calendar_remove" | "calendar_let_go"; title: string; page?: Desk; name?: string; color?: string; /** Of an event. */ when?: Happening["when"]; lines: { mark: "+" | "-" | ""; text: string }[]; items: PlanItem[] };
+export type Plan = { do: Exclude<Action, "keep"> | "label" | "unlabel" | "todos" | "rules" | "label_rule" | "unlabel_all" | "event" | "invite" | "event_edit" | "event_delete" | "answer" | "calendar_add" | "calendar_new" | "calendar_remove" | "calendar_let_go" | "update" | "find_events"; title: string; page?: Desk; name?: string; color?: string; guests?: boolean; /** Of an event. */ when?: Happening["when"]; lines: { mark: "+" | "-" | ""; text: string }[]; items: PlanItem[] };
 /** `left`: how much was not taken back, since the person changed it later. `lost`: how many mails the mail server refused to change. */
 type Undoable = { undo?: boolean; undone?: boolean; left?: number; lost?: number };
 export type TalkItem =
@@ -322,10 +346,12 @@ export type Event =
   | { event: "arrived"; mails: Arrival[] }
   | { event: "picture"; key: string; data: string }
   /** The AI went through past mail for a label (`name`) or for the rules of a page (`desk`). */
-  | { event: "ran"; name?: string; desk?: Desk; looked: number; hits: number }
+  | { event: "ran"; name?: string; desk?: Desk; found?: "events"; looked: number; hits: number }
   /** These parts of the conversation are new or changed. */
   | { event: "talk"; items: TalkItem[]; busy: boolean }
   | { event: "look"; look: Look }
+  /** The window is to look for a newer mailo, or to put the version in place that the person said yes to. */
+  | { event: "update"; install?: string }
   /** The agent ticks mails on the page of suggestions, or takes the ticks off. */
   | { event: "ticks"; off: number[]; turn: number }
   /** The agent shows something in the window. */
@@ -338,6 +364,8 @@ export const NOT_SENT = "A mail did not go out, and is in the drafts again";
 export const NO_ORIGINAL = "The mail this one goes back to is not here any more";
 export const TWICE = "This mail already has an open to-do";
 export const SIGN_IN_AGAIN = "Microsoft wants you to sign in again";
+export const CALENDAR_ASKS = "Microsoft wants you to allow the calendar";
+export const OTHER_ACCOUNT = "This is another Microsoft account";
 export const SIGN_IN_STOPPED = "The sign-in was given up";
 export const IMAP_OFF = "IMAP is switched off for this mailbox";
 export const NOT_REGISTERED = "This mailo is not registered with Microsoft yet";

@@ -2,6 +2,7 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
+import { due } from "../../reminders";
 import { address, xml } from "../dav";
 import { Engine, strong } from "../engine";
 import { seedDemo } from "../demo";
@@ -9,6 +10,8 @@ import { answering, feed, turns, written } from "../feed";
 import { parse } from "../mime";
 import { memory } from "../secrets";
 import { Store } from "../store";
+import { carry, type Hands, TOOLS } from "../tools";
+import { dayName } from "../saying";
 import type { Event } from "../types";
 import { ca, key, temporary } from "./fake";
 import { until } from "./office";
@@ -134,8 +137,14 @@ class FakeDav {
     if (r.method === "PROPFIND") return answer([ok("/cal/me/", "<D:resourcetype><D:collection/></D:resourcetype>"),
       ...[...this.tags].map(([n, t]) => ok(`/cal/me/${n}/`, `<D:resourcetype><D:collection/><C:calendar/></D:resourcetype><D:displayname>${this.names.get(n)}</D:displayname><x:calendar-color xmlns:x="a">#FF0000FF</x:calendar-color><x:getctag xmlns:x="b">${t}</x:getctag><C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set><D:current-user-privilege-set><D:privilege><D:read/></D:privilege>${n !== "other" ? "<D:privilege><D:write/></D:privilege>" : ""}</D:current-user-privilege-set>`)),
       ok("/cal/me/todo/", '<D:resourcetype><C:calendar/></D:resourcetype><C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>')]);
-    if (r.method === "REPORT") return answer([...this.files].filter(([p, t]) => p.startsWith(u.pathname) && t).map(([p, t]) => ok(p, `<C:calendar-data>${t.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</C:calendar-data>`)));
+    if (r.method === "REPORT") return answer([...this.files].filter(([p, t]) => p.startsWith(u.pathname) && t).map(([p, t]) => ok(p, `<D:getetag>"${t.length}"</D:getetag><C:calendar-data>${t.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</C:calendar-data>`)));
     if (r.method === "GET") return new Response(this.files.get(u.pathname), { headers: { etag: `"${this.files.get(u.pathname)!.length}"` } });
+    if (r.method === "DELETE") {
+      const had = this.files.get(u.pathname);
+      if (!had || this.clash-- > 0 || r.headers.get("if-match") !== `"${had.length}"`) return new Response("", { status: 412 });
+      this.files.delete(u.pathname); this.bump(u.pathname.split("/")[3]);
+      return new Response(null, { status: 204 });
+    }
     if (r.method === "PUT") {
       const had = this.files.get(u.pathname);
       if (this.clash-- > 0 || (r.headers.get("if-none-match") ? had !== undefined : r.headers.get("if-match") !== `"${had!.length}"`)) return new Response("", { status: 412 });
@@ -190,6 +199,182 @@ test("the calendars of an account come in, and what is made here goes there", as
   expect(engine.wouldMeet({ start: soon, end: soon + 30 * 60_000 }).map((x) => x.title).sort()).toEqual(["Invited", "Mine"]);
 });
 
+test("editing the original file keeps guests and alarms, deletion removes only that file", async () => {
+  const { dav, engine, soon, range, put, titles, said } = place(), path = "/cal/me/main/a.ics";
+  put(path, "SUMMARY:Lunch", "LOCATION:Park", "DESCRIPTION:Notes", "SEQUENCE:3", "ORGANIZER:mailto:me@x.org", "ATTENDEE:mailto:jo@x.org",
+    "BEGIN:VALARM", "TRIGGER:-PT15M", "ACTION:DISPLAY", "SUMMARY:Reminder", "END:VALARM");
+  put("/cal/me/other/b.ics", "SUMMARY:Other");
+  const { of } = await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 2);
+  const current = () => engine.calendar(range).events.find((e) => e.id === path)!;
+  const { calendar, id: event } = current(), key = { of, calendar, event, revision: current().revision! };
+  const edit = { title: "Coffee, later", where: "A; B", when: { start: soon + HOUR, end: soon + 2 * HOUR } };
+  const agenda = (engine as any).agenda, owner = { as: of, account: "" }, before = agenda.event(owner, event, calendar), asked = Date.now() - 1;
+  await engine.changeEvent({ ...key, edit });
+  const text = dav.files.get(path)!;
+  expect(dav.files.size).toBe(2);
+  expect(text).toContain("SEQUENCE:4");
+  expect(text).toContain("DESCRIPTION:Notes");
+  expect(text).toContain("SUMMARY:Reminder");
+  expect(feed(text, { ...range, zone: "UTC", calendar, me: "me@x.org" })!.events[0]).toMatchObject({ ...edit, id: path, invited: ["jo@x.org"] });
+  expect(current()).toMatchObject(edit);
+  agenda.fill(owner, calendar, [before], range, asked);
+  expect(current()).toMatchObject(edit);
+  await expect(engine.changeEvent({ ...key, remove: true })).rejects.toThrow("has changed");
+  expect(dav.files.has(path)).toBe(true);
+  const n = said.length;
+  await engine.changeEvent({ ...key, revision: current().revision!, remove: true });
+  expect(said.slice(n).some((e) => e.event === "agenda")).toBe(true);
+  expect(dav.files.has(path)).toBe(false);
+  agenda.fill(owner, calendar, [before], range, asked);
+  expect(titles()).toEqual(["Other"]);
+});
+
+test("an edit opened just after creating or saving survives the next calendar refresh", async () => {
+  const { engine, soon, range } = place();
+  const { of } = await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => !engine["shelves"].busy(of) && engine.calendars().list[0].at);
+  const calendar = engine.calendars().list[0].id, when = { start: soon, end: soon + HOUR };
+  await engine.createEvent({ of, calendar, title: "Walk", when, where: "", people: [] });
+  for (const [title, where] of [["Run", "https://meet.example.org/run"], ["Hike", "Room 1"]]) {
+    const e = engine.calendar(range).events[0], owner = { account: "", as: of };
+    expect(engine["agenda"].event(owner, e.id, calendar)?.fileTag).toBeUndefined();
+    // The scheduled refresh gets the tag while the editor still has the first revision.
+    await Bun.sleep(2);
+    await engine["shelves"].refresh(of, range);
+    expect(engine["agenda"].event(owner, e.id, calendar)?.fileTag).toBeTruthy();
+    await engine.changeEvent({ of, calendar, event: e.id, revision: e.revision!, edit: { title, when, where } });
+    expect(engine.calendar(range).events[0].title).toBe(title);
+  }
+});
+
+test("an assistant edit of a newly created meeting can be confirmed after sync", async () => {
+  const { engine, store, soon, range, titles } = place();
+  const { of } = await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => !engine["shelves"].busy(of) && engine.calendars().list[0].at);
+  const link = "https://meet.example.org/team", title = "Team meeting";
+  await engine.createEvent({ of, title, when: { start: soon, end: soon + HOUR }, where: link, people: [{ name: "Jo", email: "jo@x.org" }] });
+  const h = { engine, store } as Hands, tool = TOOLS.find((x) => x.name === "change_event")!;
+  const plan = await tool.run(h, { action: "edit", day: dayName(new Date(soon)), title, new_title: "Team review", where: "Room 2" });
+  await Bun.sleep(2);
+  await engine["shelves"].refresh(of, range);
+  expect(titles()).toEqual([title]);
+  carry(h, plan.work!, []).after!();
+  await until(() => titles()[0] === "Team review");
+  expect(engine.calendar(range).events[0]).toMatchObject({ link, where: "Room 2" });
+});
+
+test("adding or changing a room keeps the meeting link stored in the location", async () => {
+  const { dav, engine, range, put, titles } = place(), path = "/cal/me/main/a.ics";
+  const link = "https://meet.example.org/join/123?room=5&key=abc";
+  put(path, "SUMMARY:Hybrid", `LOCATION:${link}`);
+  await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 1);
+  expect(engine.calendar(range).events[0]).toMatchObject({ where: "", link });
+  for (const where of ["Room 3", "Room 4", ""]) {
+    const e = engine.calendar(range).events[0];
+    await engine.changeEvent({ of: e.of, calendar: e.calendar, event: e.id, revision: e.revision!, edit: { title: e.title, when: e.when, where } });
+    const text = dav.files.get(path)!;
+    expect(feed(text, { ...range, calendar: e.calendar, zone: "UTC" })!.events[0]).toMatchObject({ where, link });
+    expect(text.replace(/\r\n /g, "").split(link)).toHaveLength(2);
+  }
+});
+
+test("an event without a duration can be renamed without rewriting its times", async () => {
+  const { dav, engine, range, soon, stamp, titles } = place();
+  for (const id of ["instant", "same"]) {
+    dav.files.set(`/cal/me/main/${id}.ics`, file(ev(id, "SUMMARY:Call", `DTSTART:${stamp(soon)}`, ...(id === "same" ? [`DTEND:${stamp(soon)}`] : []))));
+  }
+  await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 2);
+  for (const e of engine.calendar(range).events) {
+    expect(e.when).toEqual({ start: soon, end: soon });
+    const key = { of: e.of, calendar: e.calendar, event: e.id, revision: e.revision! };
+    const edit = { title: "Check in", where: "Office", when: e.when };
+    await expect(engine.changeEvent({ ...key, edit: { ...edit, when: { start: soon, end: soon - HOUR } } })).rejects.toThrow("beginning");
+    await engine.changeEvent({ ...key, edit });
+    const text = dav.files.get(`/cal/me/main/${e.id}.ics`)!;
+    expect(text.includes("DTEND:")).toBe(e.id === "same");
+    expect(feed(text, { ...range, calendar: e.calendar, zone: "UTC" })!.events[0]).toMatchObject(edit);
+  }
+});
+
+test("a changed event or a failed write cannot be overwritten or removed", async () => {
+  const { dav, engine, range, put, titles } = place(), path = "/cal/me/main/a.ics";
+  put(path, "SUMMARY:Walk", "LOCATION:Park");
+  await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 1);
+  const e = engine.calendar(range).events[0], key = { of: e.of, calendar: e.calendar, event: e.id, revision: e.revision! };
+  const edit = { title: "Run", where: "Park", when: e.when };
+  for (const change of [{ edit }, { remove: true as const }]) {
+    dav.clash = 1;
+    await expect(engine.changeEvent({ ...key, ...change })).rejects.toThrow("has changed");
+    expect(dav.clash).toBe(0);
+    expect(titles()).toEqual(["Walk"]);
+  }
+  // A newer version may have changed only a field the editor does not show.
+  put(path, "SUMMARY:Walk", "LOCATION:Park", "DESCRIPTION:New notes");
+  await expect(engine.changeEvent({ ...key, remove: true })).rejects.toThrow("has changed");
+  put(path, "SUMMARY:Walk", "LOCATION:Lake");
+  const n = dav.asked.length;
+  await expect(engine.changeEvent({ ...key, edit })).rejects.toThrow("has changed");
+  await expect(engine.changeEvent({ ...key, remove: true })).rejects.toThrow("has changed");
+  expect(dav.asked.slice(n).every((x) => x === `GET ${path}`)).toBe(true);
+  expect(dav.files.get(path)).toContain("LOCATION:Lake");
+  await expect(engine.changeEvent({ ...key, edit: { ...edit, when: { day: "2027-02-30", until: "2027-03-03" } } })).rejects.toThrow("beginning");
+});
+
+test("subscriptions, read-only calendars, invitations and series cannot be edited or deleted", async () => {
+  const { dav, engine, range, put, titles, soon, stamp } = place();
+  put("/cal/me/main/a.ics", "SUMMARY:Invitation", "ORGANIZER:mailto:jo@x.org", "ATTENDEE:mailto:me@x.org");
+  put("/cal/me/main/r.ics", "SUMMARY:Series", "RRULE:FREQ=DAILY;COUNT=2");
+  put("/cal/me/main/c.ics", "SUMMARY:Cancelled", "STATUS:CANCELLED");
+  put("/cal/me/other/b.ics", "SUMMARY:Read only");
+  dav.web = file(ev("web", `DTSTART:${stamp(soon)}`, "SUMMARY:Web"));
+  await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await engine.addCalendar({ url: `${dav.url}/public.ics` });
+  await until(() => titles().length === 6);
+  for (const e of engine.calendar(range).events) {
+    expect(e.revision).toBeUndefined();
+    const key = { of: e.of, calendar: e.calendar, event: e.id, revision: "" };
+    await expect(engine.changeEvent({ ...key, remove: true })).rejects.toThrow("has changed");
+    await expect(engine.changeEvent({ ...key, edit: { title: "No", where: "", when: { start: soon, end: soon + HOUR } } })).rejects.toThrow("has changed");
+  }
+  expect(dav.asked.some((x) => /^(PUT|DELETE)/.test(x))).toBe(false);
+});
+
+test("a tool prepares an all-day change or deletion and waits for confirmation", async () => {
+  const { dav, engine, store, soon, range, titles } = place(), path = "/cal/me/main/a.ics";
+  const day = dayName(new Date(soon)), tomorrow = dayName(new Date(new Date(soon).setDate(new Date(soon).getDate() + 1)));
+  dav.files.set(path, file(ev("day", `DTSTART;VALUE=DATE:${day.replace(/-/g, "")}`, "SUMMARY:Trip")));
+  await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 1);
+  const h = { engine, store, look: {} } as Hands, tool = TOOLS.find((x) => x.name === "change_event")!;
+  const reminders = TOOLS.find((x) => x.name === "change_reminders")!;
+  await reminders.run(h, { day, title: "Trip", days: [0] });
+  const atNine = (date: string) => due(engine.calendar(range).events, h.look.reminders!, {}, Date.parse(`${date}T09:00`));
+  expect(tool.effect).toBe("ask");
+  const r = await tool.run(h, { action: "edit", day, title: "Trip", new_day: tomorrow, new_title: "Away" });
+  expect(r.plan?.do).toBe("event_edit");
+  const yes = carry(h, r.work!, []);
+  expect(titles()).toEqual(["Trip"]);
+  expect(atNine(day).ring).toHaveLength(1);
+  yes.after!();
+  await until(() => titles()[0] === "Away");
+  expect(engine.calendar(range).events[0].when).toMatchObject({ day: tomorrow });
+  expect(atNine(day).ring).toHaveLength(0);
+  expect(atNine(day).next).toBe(Date.parse(`${tomorrow}T09:00`));
+  expect(dav.files.get(path)).toContain(`DTSTART;VALUE=DATE:${tomorrow.replace(/-/g, "")}`);
+  const remove = await tool.run(h, { action: "delete", day: tomorrow, title: "Away" });
+  expect(remove.plan?.do).toBe("event_delete");
+  expect(dav.files.has(path)).toBe(true);
+  expect(atNine(tomorrow).ring).toHaveLength(1);
+  carry(h, remove.work!, []).after!();
+  await until(() => !titles().length);
+  expect(dav.files.has(path)).toBe(false);
+  expect(atNine(tomorrow).ring).toHaveLength(0);
+});
+
 test("an invitation in the mail is held against all calendars, and is answered as it was seen", async () => {
   const { dav, engine, store, soon, stamp, put, titles } = place();
   const lines = ["UID:/cal/me/main/a.ics", `DTSTART:${stamp(soon)}`, `DTEND:${stamp(soon + HOUR)}`, "SUMMARY:Invited", "ORGANIZER:mailto:jo@x.org", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@x.org"];
@@ -229,6 +414,34 @@ test("an event that did not get there is offered again, and made once", async ()
   expect([...dav.files.values()].filter((x) => x.includes("SUMMARY:Paper")).length).toBe(1);
   await until(() => titles().join() === "Paper");
   await expect(engine.createEvent({ ...made, undone })).rejects.toThrow("dealt with");
+});
+
+test("a calendar tells when its next events are, and its last ones when none is ahead", async () => {
+  const { dav, engine, soon, stamp, put, titles } = place();
+  put("/cal/me/main/a.ics", "SUMMARY:Now");
+  const lesson = (n: number, at: number, ...more: string[]) => { const path = `/cal/me/other/${n}.ics`; dav.files.set(path, file(ev(path, `DTSTART:${stamp(at)}`, `DTEND:${stamp(at + HOUR)}`, `SUMMARY:Lesson ${n}`, ...more))); };
+  // Nothing of it lies in the week that is shown first.
+  for (let n = 1; n <= 7; n++) lesson(n, soon + (30 + n) * DAY);
+  lesson(8, soon + 20 * DAY, "STATUS:CANCELLED");
+  lesson(9, soon - 20 * DAY);
+  dav.bump("other");
+  const { of } = await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 1);
+  const [main, other] = engine.calendars().list, near = () => engine.near({ of, id: other.id });
+  await until(() => near().events.length > 0);
+  expect(near()).toMatchObject({ past: false, events: [1, 2, 3, 4, 5].map((n) => ({ title: `Lesson ${n}`, of, calendar: other.id })) });
+  expect(engine.near({ of, id: main.id }).events.map((e) => e.title)).toEqual(["Now"]);
+  // A hidden one is asked about as well: that is how one finds out what is in it.
+  engine.setCalendar({ of, id: other.id, hidden: true });
+  expect(near().events.length).toBe(5);
+  for (let n = 1; n <= 8; n++) dav.files.delete(`/cal/me/other/${n}.ics`);
+  lesson(10, soon - 40 * DAY);
+  dav.bump("other");
+  engine.wake({ lost: true });
+  await until(() => near().past && near().events.length === 2);
+  expect(near().events.map((e) => e.title)).toEqual(["Lesson 9", "Lesson 10"]);
+  expect(engine.near({ of, id: "gone" })).toEqual({ events: [], past: false });
+  expect(engine.near({ of: "gone", id: "" })).toEqual({ events: [], past: false });
 });
 
 test("only what changed is fetched again", async () => {
@@ -382,4 +595,54 @@ test("an address in a sentence is taken whole or not at all", async () => {
   expect(await who("Lunch with müller@example.org")).toEqual([[], ["müller@example.org"]]);
   expect(await who("Lunch with pat(work)@example.org")).toEqual([[], ["pat(work)@example.org"]]);
   expect(await who("Lunch with ann@müller.example and bob@example.org")).toEqual([["bob@example.org"], ["ann@müller.example"]]);
+});
+
+test("an event a mail settles is said to be there once a calendar has it, not when another one lies at that hour", async () => {
+  const { engine, store, soon, put, titles } = place();
+  put("/cal/me/main/a.ics", "SUMMARY:Thesis talk with Helen");
+  const { of } = await engine.addCalendar({ user: "me@x.org", password: "good" });
+  await until(() => titles().length === 1);
+  const { id } = store.add("me@x.org", "inbox", 1, parse(Buffer.from("From: Helen <helen@uni.example>\r\nTo: me@x.org\r\nSubject: Thesis\r\nMessage-ID: <1@uni.example>\r\nDate: Mon, 7 Dec 2026 10:00:00 +0100\r\n\r\nx\r\n")), { unread: true, starred: false, verified: null, partial: false });
+  store.saveDigest(id, store.language, { subject: "s", gist: "g", points: [], todo: null, archive: false, recall: "r", rule: null });
+  const when = { start: soon, end: soon + HOUR };
+  const mail = (...events: { title: string; when: object; where: string }[]) => { store.judge(id, store.language, { events: events as any }); return engine.offered({ id }); };
+  expect(mail({ title: "和 Helen 讨论论文", when, where: "" })[0].there).toBe(true);
+  expect(mail({ title: "Dentist", when, where: "" })[0].there).toBe(false);
+  expect(mail({ title: "Thesis talk with Helen", when: { start: soon + HOUR, end: soon + 2 * HOUR }, where: "" })[0].there).toBe(false);
+  // Put in from the mail, it stays there under whatever name and hour the person gave it.
+  const [e] = mail({ title: "Dentist", when: { start: soon + 5 * HOUR, end: soon + 6 * HOUR }, where: "Main St" });
+  await engine.createEvent({ of, title: "Teeth", when: { start: soon + 7 * HOUR, end: soon + 8 * HOUR }, where: "", people: [], from: { id, key: e.key } });
+  expect(titles()).toContain("Teeth");
+  expect(engine.offered({ id })[0].there).toBe(true);
+});
+
+test("an event put in from a mail and then deleted from the calendar can be added again", async () => {
+  const { engine, store, soon, range, titles } = place();
+  const { of } = await engine.addCalendar({ user: "me@x.org", password: "good" });
+  const { id } = store.add("me@x.org", "inbox", 1, parse(Buffer.from("From: Helen <helen@uni.example>\r\nTo: me@x.org\r\nSubject: Thesis\r\nMessage-ID: <1@uni.example>\r\n\r\nx\r\n")), { unread: true, starred: false, verified: null, partial: false });
+  store.saveDigest(id, store.language, { subject: "s", gist: "g", points: [], todo: null, archive: false, recall: "r", rule: null, events: [{ title: "Dentist", when: { start: soon, end: soon + HOUR }, where: "" }] });
+  const [e] = engine.offered({ id });
+  await engine.createEvent({ of, title: e.title, when: e.when, where: "", people: [], from: { id, key: e.key } });
+  await until(() => engine.calendar(range).events.some((x) => x.title === "Dentist" && x.revision));
+  expect(engine.offered({ id })[0].there).toBe(true);
+  const x = engine.calendar(range).events.find((x) => x.title === "Dentist")!;
+  await engine.changeEvent({ of, calendar: x.calendar, event: x.id, revision: x.revision!, remove: true });
+  await until(() => !titles().includes("Dentist"));
+  expect(engine.offered({ id }).map((e) => e.there)).toEqual([false]);
+});
+
+test("another event made from the same mail does not mark the offered one as added", async () => {
+  const { engine, store, soon, titles } = place();
+  await engine.addCalendar({ user: "me@x.org", password: "good" });
+  store.saveAccount({ email: "me@x.org", name: "Me", kind: "demo", imap: { host: "", port: 0 }, smtp: { host: "", port: 0 } });
+  const { id } = store.add("me@x.org", "inbox", 1, parse(Buffer.from("From: Helen <helen@uni.example>\r\nTo: me@x.org\r\nSubject: Thesis\r\nMessage-ID: <1@uni.example>\r\n\r\nx\r\n")), { unread: true, starred: false, verified: null, partial: false });
+  store.saveDigest(id, store.language, { subject: "s", gist: "g", points: [], todo: null, archive: false, recall: "r", rule: null, events: [{ title: "Dentist", when: { start: soon, end: soon + HOUR }, where: "" }] });
+  const h = { engine, store, past: { "me@x.org": 50 }, look: {}, sets: new Map(), seen: new Set(), signal: new AbortController().signal } as unknown as Hands;
+  const later = new Date(soon + 4 * DAY), p = (n: number) => String(n).padStart(2, "0");
+  const r = TOOLS.find((t) => t.name === "add_event")!.run(h, { title: "Fill in the forms", day: `${later.getFullYear()}-${p(later.getMonth() + 1)}-${p(later.getDate())}`, start: "09:00", mail: id }) as any;
+  await carry(h, r.work, []).after!();
+  await until(() => titles().includes("Fill in the forms"));
+  await Bun.sleep(50);
+  expect(titles()).not.toContain("Dentist");
+  expect(engine.offered({ id }).map((e) => e.there)).toEqual([false]);
 });

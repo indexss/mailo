@@ -1,7 +1,7 @@
 // Reads and writes calendars as files (iCalendar, RFC 5545): those that are subscribed to, and those a calendar server hands out.
 // What repeats is written there once; here every time of it becomes an event of its own.
 import { type Clock, clock, daysOf, inZone, length, link, next, of, onWall, type Part, person, tree, wall, words, plainUid } from "./invite";
-import type { Answer, Happening, Made } from "./types";
+import type { Answer, EventEdit, Happening, Made } from "./types";
 
 const MINUTE = 60_000, DAY = 86_400_000;
 const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -59,6 +59,13 @@ export function* turns(first: number, rule: string, from: number, to: number, th
 export type Event = Happening & { /** Which time of a series it is, as the file names it. */ turn: string };
 type Look = { calendar: string; /** Whose calendar it is: their answer is looked for. */ me?: string; /** The clock for times that name none. */ zone: string; from: number; to: number };
 
+/** A meeting link at the front of LOCATION is shown separately from the room. */
+function location(e: Part) {
+  const url = link(e), value = words(of(e, "LOCATION"), (url?.length ?? 0) + 301);
+  const meeting = url && (value === url || value.startsWith(`${url} `)) ? url : "";
+  return { url, meeting, where: value.slice(meeting.length).trim().slice(0, 300) };
+}
+
 /** The events of a calendar file between two times. `name`: what the file calls itself. */
 export function feed(text: string, o: Look): { name: string; events: Event[]; /** Something in it could not be read. */ broken: boolean } | null {
   const calendar = tree(text.replace(/^\ufeff/, ""), LARGEST).parts.find((p) => p.name === "VCALENDAR");
@@ -72,13 +79,13 @@ export function feed(text: string, o: Look): { name: string; events: Event[]; /*
   for (const [uid, all] of groups) {
     const put = (e: Part, start: number, day: boolean, long: number, turn: string, series: boolean) => {
       if (start > o.to || start + long < o.from || out.length >= TIMES) return;
-      const url = link(e), where = words(of(e, "LOCATION")), by = person(of(e, "ORGANIZER"));
+      const { url, where } = location(e), by = person(of(e, "ORGANIZER"));
       const people = e.lines.filter((l) => l.name === "ATTENDEE").slice(0, 500), self = o.me ? people.find((l) => l.value.replace(/^mailto:/i, "").trim().toLowerCase() === o.me) : undefined;
-      const mine = !!o.me && (!by || by.email.toLowerCase() === o.me), says = (self?.params.PARTSTAT ?? "NEEDS-ACTION").toUpperCase(), iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+      const mine = o.me !== undefined && (of(e, "ORGANIZER") ? !!by && by.email.toLowerCase() === o.me : !people.length), says = (self?.params.PARTSTAT ?? "NEEDS-ACTION").toUpperCase(), iso = (t: number) => new Date(t).toISOString().slice(0, 10);
       out.push({
         id: turn ? `${uid}#${turn}` : uid, calendar: o.calendar, uid: plainUid(uid), turn, title: words(of(e, "SUMMARY")),
         when: day ? { day: iso(start), until: iso(start + Math.max(DAY, long)) } : { start, end: start + long },
-        where: where === url ? "" : where, ...(url ? { link: url } : {}), organizer: people.length || (by && !mine) ? by : null,
+        where, ...(url ? { link: url } : {}), organizer: people.length || (by && !mine) ? by : null,
         invited: people.flatMap((l) => person(l)?.email.toLowerCase() ?? []), mine,
         answer: !self || mine ? "own" : says === "ACCEPTED" ? "accepted" : says === "TENTATIVE" ? "tentative" : says === "DECLINED" ? "declined" : "open",
         off: of(e, "STATUS")?.value.trim().toUpperCase() === "CANCELLED", free: of(e, "TRANSP")?.value.trim().toUpperCase() === "TRANSPARENT", series,
@@ -126,17 +133,61 @@ const safe = (s: string) => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u0
 const fold = (l: string) => { let out = "", n = 0; for (const c of l) { const b = Buffer.byteLength(c); if (n + b > 74) { out += "\r\n "; n = 1; } out += c; n += b; } return out; };
 const utc = (t: number) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
 
+const dates = (w: Happening["when"]) => "day" in w ? [`DTSTART;VALUE=DATE:${w.day.replace(/-/g, "")}`, `DTEND;VALUE=DATE:${w.until.replace(/-/g, "")}`] : [`DTSTART:${utc(w.start)}`, ...(w.end === w.start ? [] : [`DTEND:${utc(w.end)}`])];
+const eventOf = (text: string) => tree(text, LARGEST).parts.find((p) => p.name === "VCALENDAR")?.parts.find((p) => p.name === "VEVENT");
+
+/** Keep the local copy of a newly written location as it will be read on refresh. */
+export function savedLocation(text: string) {
+  const { where, url } = location(eventOf(text)!);
+  return { where, link: url };
+}
+
+/** Change only the fields the person touched. Alarms, invitees, notes and time zones stay intact. */
+export function revised(text: string, h: Happening, edit: EventEdit | null): string | null {
+  const lines = text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+  // A delete removes the whole resource, including any exceptions to a series.
+  if (lines.filter((l) => /^BEGIN:VEVENT\s*$/i.test(l)).length !== 1 || lines.some((l) => /^(RECURRENCE-ID[;:]|BEGIN:(VTODO|VJOURNAL|VFREEBUSY))/i.test(l))) return null;
+  const start = lines.findIndex((l) => /^BEGIN:VEVENT$/i.test(l)), end = lines.findIndex((l) => /^END:VEVENT$/i.test(l));
+  const e = eventOf(text);
+  if (!e || start < 0 || end <= start || of(e, "UID")?.value.trim() !== h.id) return null;
+  if (!edit) return text;
+  const now = utc(Date.now()), replace = new Map<string, string[]>([["DTSTAMP", [`DTSTAMP:${now}`]], ["LAST-MODIFIED", [`LAST-MODIFIED:${now}`]]]);
+  if (edit.title !== h.title) replace.set("SUMMARY", [`SUMMARY:${safe(edit.title)}`]);
+  if (edit.where !== h.where) {
+    const { meeting } = location(e);
+    const value = meeting === edit.where ? meeting : [meeting, edit.where].filter(Boolean).join("\n");
+    replace.set("LOCATION", value ? [`LOCATION:${safe(value)}`] : []);
+  }
+  if (JSON.stringify(edit.when) !== JSON.stringify(h.when)) {
+    replace.set("DTSTART", dates(edit.when));
+    replace.set("DTEND", []);
+    replace.set("DURATION", []);
+  }
+  const keep: string[] = [];
+  let depth = 0, sequence = 0;
+  for (const l of lines.slice(start + 1, end)) {
+    const key = l.split(/[;:]/, 1)[0].toUpperCase();
+    if (!depth && ["RRULE", "RDATE", "RECURRENCE-ID"].includes(key)) return null;
+    if (!depth && key === "SEQUENCE") { sequence = Number(l.split(":")[1]) || 0; continue; }
+    if (depth || !replace.has(key)) keep.push(l);
+    if (key === "BEGIN") depth++;
+    if (key === "END") depth--;
+  }
+  if (depth) return null;
+  return [...lines.slice(0, start + 1), ...Array.from(replace.values()).flat(), `SEQUENCE:${sequence + 1}`, ...keep, ...lines.slice(end)].map(fold).join("\r\n");
+}
+
 /** An event as a calendar server wants it. Whoever is invited hears of it from that server. */
 export function written(m: Made, uid: string, me: { name: string; email: string }): string {
   const mail = (p: { name: string; email: string }) => `;CN="${(p.name || p.email).replace(/["\r\n\u0000-\u001f]/g, "")}"`;
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//mailo//mailo//EN", "BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${utc(Date.now())}`,
-    ...("day" in m.when ? [`DTSTART;VALUE=DATE:${m.when.day.replace(/-/g, "")}`, `DTEND;VALUE=DATE:${m.when.until.replace(/-/g, "")}`] : [`DTSTART:${utc(m.when.start)}`, `DTEND:${utc(m.when.end)}`]),
+    ...dates(m.when),
     `SUMMARY:${safe(m.title)}`, ...(m.where ? [`LOCATION:${safe(m.where)}`] : []),
     ...(m.people.length ? [`ORGANIZER${mail(me)}:mailto:${me.email}`, `ATTENDEE${mail(me)};PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:${me.email}`, ...m.people.map((p) => `ATTENDEE${mail(p)};PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:${p.email}`)] : []),
     "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
 }
 /** The number of the event in a file. */
-export const uidOf = (text: string) => { const e = tree(text, LARGEST).parts.find((p) => p.name === "VCALENDAR")?.parts.find((p) => p.name === "VEVENT"); return e && of(e, "UID")?.value.trim(); };
+export const uidOf = (text: string) => { const e = eventOf(text); return e && of(e, "UID")?.value.trim(); };
 /** The same file with the person's answer in it; null when they are not among those invited. */
 export function answering(text: string, me: string, answer: Answer): string | null {
   let found = false;

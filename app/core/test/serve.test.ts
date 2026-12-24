@@ -87,6 +87,17 @@ test("a window works through the server: mail, attachments both ways, sending, a
   await expect(w.ask("saveAttachment", { id: 999, index: 0 })).rejects.toThrow();
 });
 
+test("a yes to a newer mailo reaches only the window it was given in", async () => {
+  const s = there(), w = await window(s.link), other = await window(s.link), updates = (x: typeof w) => x.events.filter((e) => e.event === "update");
+  // Answering a card is what makes a window the one that is spoken to.
+  await other.ask("undo", { item: 0 }).catch(() => {});
+  await w.ask("undo", { item: 0 }).catch(() => {});
+  s.host.engine.tell({ event: "update", install: "0.4.0" });
+  await until(() => updates(w).length === 1);
+  await other.ask("state");
+  expect(updates(other)).toEqual([]);
+});
+
 test("a broken line comes back: questions wait, a mail on its way is not sent twice, and the news is caught up on", async () => {
   const s = there(), { m, account } = await mailbox();
   const w = await window(s.link, { patience: 3000 });

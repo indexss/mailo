@@ -1,7 +1,7 @@
 {
   "name": "mailo",
   "id": "app.mailo.desktop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "build": 1,
   "theme": "theme.json",
   "icon": "icon.png",
@@ -42,5 +42,8 @@
     },
     "picker": true
   },
-  "singleInstance": true
+  "singleInstance": true,
+  "updater": {
+    "github": "indexss/mailo"
+  }
 }

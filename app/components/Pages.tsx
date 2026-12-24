@@ -276,7 +276,7 @@ export function Letter() {
 // ---- to-dos
 
 /** Until when: a date and an hour to read, and to press for another. A day without an hour lasts until its end. */
-export function Due(props: { todo: Todo }) {
+export function Due(props: { todo: Todo; inline?: boolean }) {
   const END = "23:59";
   const open = signal(false);
   const value = signal<string | null>(null);
@@ -301,7 +301,7 @@ export function Due(props: { todo: Todo }) {
       timePrecision="minute"
       defaultTime={END}
       align="end"
-      offset={4}
+      offset={props.inline ? 12 : 4}
       accessibilityLabel={t("due")}
       {...CALENDAR}
       itemClass="group h-7 min-w-8 items-center justify-center rounded-full px-1.5 hover:bg-muted selected:bg-foreground disabled:opacity-40"
@@ -313,12 +313,24 @@ export function Due(props: { todo: Todo }) {
       separatorClass="text-[13px] text-foreground"
       footer={<View class="flex-row justify-end gap-2 pt-3"><If when={value()}><Button id="due-none" label={t("no_due")} onPress={() => { value.set(null); turn(false); }} /></If><Button id="due-ok" primary label={t("ok")} onPress={() => turn(false)} /></View>}
       trigger={
-        <View testID={`due-${props.todo.id}`} class="min-h-[20px] items-end rounded-md px-1.5 hover:bg-muted">
-          <If when={words()} else={<Text class="text-[12px] leading-[20px] text-tertiary opacity-0 group-hover:opacity-100" classList={{ "opacity-100": open() }}>{t("set_due")}</Text>}>
-            <Text class="text-[13px] leading-[20px] tabular-nums" classList={{ "text-foreground": !props.todo.done, "text-muted-foreground": props.todo.done }}>{words()!.at}</Text>
-            <If when={!props.todo.done}><Text class="text-[12px] leading-[17px]" classList={{ "text-warning": words()!.near, "text-muted-foreground": !words()!.near }}>{words()!.left}</Text></If>
-          </If>
-        </View>
+        <If when={props.inline} else={
+          <View testID={`due-${props.todo.id}`} class="min-h-[20px] items-end rounded-md px-1.5 hover:bg-muted">
+            <If when={words()} else={<Text class="text-[12px] leading-[20px] text-tertiary opacity-0 group-hover:opacity-100" classList={{ "opacity-100": open() }}>{t("set_due")}</Text>}>
+              <Text class="text-[13px] leading-[20px] tabular-nums" classList={{ "text-foreground": !props.todo.done, "text-muted-foreground": props.todo.done }}>{words()!.at}</Text>
+              <If when={!props.todo.done}><Text class="text-[12px] leading-[17px]" classList={{ "text-warning": words()!.near, "text-muted-foreground": !words()!.near }}>{words()!.left}</Text></If>
+            </If>
+          </View>
+        }>
+          <View testID={`due-${props.todo.id}`} class="flex-row flex-wrap items-center gap-x-2.5 rounded-md hover:bg-muted">
+            <View class="flex-row items-center gap-1">
+              <Image src={calendarIcon} class="tint-muted-foreground" style={{ width: 14, height: 14 }} />
+              <Text class="shrink text-[12px] leading-[20px] text-muted-foreground tabular-nums">{words()?.at ?? t("set_due")}</Text>
+            </View>
+            <If when={words() && !props.todo.done}>
+              <Text class="text-[12px] leading-[20px]" classList={{ "text-warning": words()!.near, "text-muted-foreground": !words()!.near }}>{words()!.left}</Text>
+            </If>
+          </View>
+        </If>
       }
     />
   );

@@ -80,6 +80,50 @@ test("a mailbox goes by the name the user gives it", async () => {
   await app.waitUntil(() => named("学校") === 0);
 });
 
+test("how fast a mailbox gets its mail can be read to the end in a narrow window", async () => {
+  for (const ui of ["zh", "en"]) {
+    const app = await open("./core/test/accounts.tsx", { width: 600, height: 200, storage: { ui, demo: "1" }, colorScheme: "light" });
+    await app.waitFor("remove-me@qq.example");
+    const lines = () => ["1.2", "45.0"].map((s) => app.texts().find((x) => x.includes(s))!);
+    await app.waitUntil(() => lines().every((x) => x && app.count(`text:${x}`) === 2));
+    await app.wait(300);
+    // The settings come first, then the same line with all the room it wants. One that is cut has less room than its words take, over all its rows.
+    const cut = () => lines().filter((x, i) => {
+      const here = app.layout(`text:${x} >> nth=0`), whole = app.layout(`whole-${i}`)!;
+      return !here || Math.round(here.height / whole.height) * here.width < whole.width - 1;
+    });
+    await app.window("settings").screenshot(`.nsh/shots/account-lines-${ui}.png`);
+    expect(cut()).toEqual([]);
+    // Nor while it asks whether to remove one, when there are more buttons.
+    await app.press("remove-me@qq.example");
+    await app.waitFor("remove-sure");
+    await app.wait(200);
+    await app.window("settings").screenshot(`.nsh/shots/account-lines-sure-${ui}.png`);
+    expect(cut()).toEqual([]);
+  }
+});
+
+test("the buttons of a mailbox stay on its card in a narrow window, also while it asks", async () => {
+  for (const ui of ["zh", "en"]) {
+    const app = await open("./core/test/accounts.tsx", { width: 600, height: 200, storage: { ui, demo: "1" }, colorScheme: "light" });
+    await app.waitFor("remove-me@qq.example");
+    await app.wait(300);
+    // The window is 520 wide, with 24 beside the card and 14 inside it.
+    const inside = (id: string) => { const b = app.layout(id)!; expect(b.x + b.width).toBeLessThan(520 - 24 - 14 + 1); };
+    for (const id of ["signature-me@qq.example", "remove-me@qq.example"]) inside(id);
+    await app.press("remove-me@qq.example");
+    await app.waitFor("remove-sure");
+    await app.wait(200);
+    for (const id of ["remove-cancel", "remove-sure", "remove-me@gmail.example"]) inside(id);
+    // Only the answers are left for this one, and the other keeps what it had.
+    expect(app.shows("signature-me@qq.example")).toBe(false);
+    expect(app.shows("signature-me@gmail.example")).toBe(true);
+    await app.press("remove-cancel");
+    await app.waitFor("signature-me@qq.example");
+    expect(app.shows("remove-sure")).toBe(false);
+  }
+});
+
 test("notifications can be turned off, and the settings say when the system shows none", async () => {
   const app = await app0();
   await app.keyboard.press("mod+,");
@@ -136,4 +180,19 @@ test("mail dragged onto a label goes under it, onto a folder moves there, and co
   await to("mail-4", "folder-me@qq.example-trash");
   await app.wait(400);
   expect(app.shows("mail-4")).toBe(true);
+});
+
+test("calendar reminders allow multiple times independently of new mail", async () => {
+  const app = await app0();
+  await app.keyboard.press("mod+,");
+  await app.waitFor("default-timed-15");
+  await app.press("notify-false");
+  await app.press("default-timed-30");
+  await app.press("default-days-0");
+  await app.waitUntil(() => !!app.storage().demoReminders && JSON.parse(app.storage().demoReminders!).all.days?.includes(0));
+  expect(JSON.parse(app.storage().demoReminders!).all).toEqual({ timed: [15, 30], days: [0] });
+  expect(app.storage().notify).toBe("off");
+  await app.window("settings").screenshot(".nsh/shots/reminder-settings.png");
+  await app.press("default-timed--1");
+  await app.waitUntil(() => !JSON.parse(app.storage().demoReminders!).all.timed.length);
 });

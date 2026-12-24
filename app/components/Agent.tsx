@@ -59,16 +59,17 @@ function PlanCard(props: { item: Kind<"plan"> }) {
   const under = (x: PlanItem) => [x.from, accounts().length > 1 && x.account ? boxOf(x.account) : "", x.date ? when(x.date) : ""].filter(Boolean).join("  ");
   /** Rules and labels stand on their own; a list needs something checked. */
   const ready = () => on().size > 0 || !plan().items.length || plan().do === "rules";
-  const outcome = () => (i().undone ? undone(i()) : i().state === "declined" ? t("was_declined") : i().state === "passed" ? t("was_passed") : plan().do === "archive" || plan().do === "trash" ? t(`was_${plan().do as "archive" | "trash"}`, { n: i().n ?? 0 }) : t(plan().do === "rules" ? "was_rules" : plan().do === "event" || plan().do === "invite" ? "was_event" : plan().do === "answer" ? "was_answer" : "was_done"));
+  const outcome = () => (i().undone ? undone(i()) : i().state === "declined" ? t("was_declined") : i().state === "passed" ? t("was_passed") : plan().do === "archive" || plan().do === "trash" ? t(`was_${plan().do as "archive" | "trash"}`, { n: i().n ?? 0 }) : t(plan().do === "rules" ? "was_rules" : plan().do === "event" || plan().do === "invite" || plan().do === "event_edit" || plan().do === "event_delete" ? "was_event" : plan().do === "answer" ? "was_answer" : plan().do === "update" ? "was_update" : plan().do === "find_events" ? "was_find_events" : "was_done"));
   return (
     <View testID={`plan-${i().id}`} class="my-1.5 rounded-xl border border-border bg-background" style={{ borderCurve: "continuous" }}>
       <View class="flex-row items-center gap-2 px-3 pt-2.5 pb-1.5">
         <If when={plan().color}><View class="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: plan().color }} /></If>
-        <Text class="flex-1 text-[13px] leading-[18px] font-semibold text-foreground">{plan().title}</Text>
+        <Text class="flex-1 text-[13px] leading-[18px] font-semibold text-foreground">{plan().do === "find_events" ? t("plan_find_events", { n: plan().title }) : plan().title}</Text>
         <If when={waiting() && plan().items.length > 1}><Text role="button" testID={`all-${i().id}`} class="text-[12px]" style={{ color: accent() }} onPress={() => set(new Set(full() ? [] : plan().items.map((x) => x.id)))}>{t(full() ? "pick_none" : "pick_all")}</Text></If>
       </View>
       <If when={plan().when}><Text class="px-3 pb-1.5 text-[12.5px] leading-[18px] text-foreground">{span(plan().when!)}</Text></If>
       <If when={(plan().do === "event" || plan().do === "invite") && plan().name}><Text class="px-3 pb-1.5 text-[12px] leading-[17px] text-muted-foreground">{t("calendar_into", { a: plan().name! })}</Text></If>
+      <If when={plan().guests}><Text class="px-3 pb-1.5 text-[12px] text-muted-foreground">{t("event_notice")}</Text></If>
       <If when={plan().lines.length}>
         <View class="gap-1 px-3 pb-2" selectable>
           <Each of={plan().lines}>

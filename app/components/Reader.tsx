@@ -5,6 +5,7 @@ import { ask } from "../core";
 import archiveIcon from "../icons/archive.svg";
 import backIcon from "../icons/back.svg";
 import attachIcon from "../icons/attach.svg";
+import closeIcon from "../icons/close.svg";
 import forwardIcon from "../icons/forward.svg";
 import inboxIcon from "../icons/inbox.svg";
 import replyAllIcon from "../icons/reply-all.svg";
@@ -18,13 +19,15 @@ import tagIcon from "../icons/tag.svg";
 import translateIcon from "../icons/translate.svg";
 import trashIcon from "../icons/trash.svg";
 import unreadIcon from "../icons/unread.svg";
-import { accent, act, agentOpen, around, attempt, body, clock, current, day, digesting, explain, goBack, hasAi, labelsOf, loadImages, loadsPictures, makeTodo, makingTodo, peek, picked, pickedDrafts, pickedMails, place, say, settings, size, subject, todos, translate, translating, type Address, type Mail } from "../state";
+import { accent, act, agentOpen, around, attempt, body, clock, current, day, digesting, explain, goBack, hasAi, heldTodo, labelsOf, loadImages, loadsPictures, makeTodo, makingTodo, notice, peek, picked, pickedDrafts, pickedMails, place, say, settings, size, subject, todoOf, todos, translate, translating, type Address, type Mail, type Todo } from "../state";
 import { Avatar } from "./Avatar";
 import { Invitation } from "./Invitation";
+import { Settles } from "./Settles";
 import { answer, removeDrafts } from "./Compose";
-import { beside, Button, glass, Group, IconButton } from "./kit";
+import { beside, Button, glass, Group, IconButton, Tick } from "./kit";
 import { Pill } from "./MailList";
 import { labelItems, popMail } from "./menus";
+import { Due } from "./Pages";
 
 // Mail is untrusted: no scripts, and nothing loads from the network, so opening a message tells its sender nothing.
 const page = (html: string) =>
@@ -47,12 +50,12 @@ function Plain(props: { text: string }) {
   );
 }
 
-function Summary(props: { mail: Mail }) {
+function Summary(props: { mail: Mail; compact?: boolean }) {
   const d = () => props.mail.digest;
   return (
-    <View class="mt-3.5 mb-4 flex-row gap-2.5 rounded-[10px] bg-muted px-3 py-2.5" style={{ borderCurve: "continuous" }}>
+    <View testID="mail-summary" class="flex-row gap-2.5 rounded-[10px] bg-muted px-3" classList={{ "mt-3.5 py-2.5": !props.compact, "mt-2 py-1.5": props.compact }} style={{ borderCurve: "continuous" }}>
       <Image src={sparkle} accessibilityLabel={t("summary")} style={{ width: 16, height: 16, marginTop: 2, tintColor: accent() }} />
-      <View class="flex-1 gap-1" testID="summary">
+      <View class="flex-1" classList={{ "gap-1": !props.compact, "gap-0.5": props.compact }} testID="summary">
         <If when={d()} else={<Text class="text-[13px] leading-[20px] text-muted-foreground">{digesting() === props.mail.id ? t("summarizing") : settings().ai.hasKey ? props.mail.snippet : t("no_ai")}</Text>}>
           <Each of={d()!.points}>
             {(p) => (
@@ -68,8 +71,37 @@ function Summary(props: { mail: Mail }) {
   );
 }
 
-function Header(props: { mail: Mail }) {
+/** What the mail asks for: the same to-do as on the page of to-dos. */
+function Task(props: { todo: Todo }) {
+  const width = signal(600);
+  const narrow = () => width() < 480;
+  const x = () => props.todo;
+  const tick = (done: boolean) => { const { id } = x(); heldTodo.set(id); todos.update((l) => l.map((y) => (y.id === id ? { ...y, done } : y))); attempt(ask("setTodo", { id, done })); };
+  const remove = () => {
+    const { id, text, done } = x();
+    heldTodo.set(id);
+    todos.update((l) => l.filter((y) => y.id !== id));
+    attempt(ask("removeTodo", { id }));
+    say(t("todo_gone", { t: text }), () => { notice.set(null); attempt(ask("setTodo", { id, done })); });
+  };
+  return (
+    <View testID="mail-todo" onLayout={(e) => width.set(e.bounds.size.width)} class="group mt-2 flex-row items-center gap-2 rounded-[10px] bg-muted py-2 pr-2 pl-3" style={{ borderCurve: "continuous" }}>
+      <Tick id="mail-todo-tick" tinted on={x().done} label={x().text} onChange={tick} />
+      <View class="flex-1" classList={{ "flex-row items-center gap-3": !narrow(), "items-start": narrow() }}>
+        <Text testID="mail-todo-text" class="text-[13px] leading-[20px]" classList={{ "flex-1": !narrow(), "self-stretch": narrow(), "text-foreground": !x().done, "text-muted-foreground line-through": x().done }}>{x().text}</Text>
+        {/* The open picker and its draft date belong to just this to-do. */}
+        <Each of={x().due || !x().done ? [x()] : []} key={(item) => item.id}>{(item) => <Due todo={item()} inline />}</Each>
+      </View>
+      <View role="button" testID="mail-todo-remove" accessibilityLabel={t("delete")} onPress={remove} class="size-5 items-center justify-center rounded-full opacity-0 group-hover:opacity-100 hover:bg-muted">
+        <Image src={closeIcon} class="tint-muted-foreground" style={{ width: 13, height: 13 }} />
+      </View>
+    </View>
+  );
+}
+
+function Header(props: { mail: Mail; web?: boolean; compact?: boolean }) {
   const m = () => props.mail;
+  const task = () => todoOf(m().id);
   const save = (index: number) => attempt(ask("saveAttachment", { id: m().id, index }).then(({ path }) => { say(t("saved_to")); return revealPath(path); }));
   const invite = () => (body()?.id === m().id ? body()!.body.invite : undefined);
   /** The calendar file of an invitation is what stands above already. */
@@ -81,7 +113,7 @@ function Header(props: { mail: Mail }) {
   };
   return (
     <View selectable class="px-8 pt-1">
-      <View class="flex-row items-center gap-3 border-b border-border pb-3.5">
+      <View class="flex-row items-center gap-3 border-b border-border" classList={{ "pb-3.5": !props.compact, "pb-1.5": props.compact }}>
         <Avatar of={m().avatar} size={40} />
         <View class="flex-1">
           <View class="flex-row items-baseline gap-2">
@@ -93,11 +125,15 @@ function Header(props: { mail: Mail }) {
         </View>
         <Text class="self-start text-[12px] text-muted-foreground">{`${day(new Date(m().date))} ${clock(new Date(m().date))}`}</Text>
       </View>
-      <Text class="pt-4 text-[22px] leading-[28px] font-bold text-foreground">{subject(m())}</Text>
+      <Text class="text-[22px] leading-[28px] font-bold text-foreground" classList={{ "pt-4": !props.compact, "pt-1.5": props.compact }}>{subject(m())}</Text>
       <If when={m().digest && m().digest!.subject !== m().subject}><Text class="pt-0.5 text-[13px] text-muted-foreground">{m().subject}</Text></If>
       <If when={labelsOf(m()).length}><View class="flex-row flex-wrap gap-1.5 pt-2"><Each of={labelsOf(m())}>{(l) => <Pill name={l().name} color={l().color} />}</Each></View></If>
       <If when={invite()}><Invitation of={invite()!} around={around()?.id === m().id ? around()!.day : null} /></If>
-      <Summary mail={m()} />
+      <Settles mail={m().id} />
+      <View style={{ marginBottom: props.web && task() ? 8 : 16 }}>
+        <Summary mail={m()} compact={props.compact} />
+        <If when={task()}><Task todo={task()!} /></If>
+      </View>
       <If when={files().length}>
         <View class="flex-row flex-wrap gap-2 pb-4">
           <Each of={files()}>
@@ -125,8 +161,9 @@ function Tools(props: { mail: Mail }) {
   const m = () => props.mail;
   const width = signal(1000);
   /** What does not fit goes into one menu, the same as a right click gives. */
-  const narrow = () => width() - (agentOpen() ? 0 : titleBar().right) < (peek() ? 640 : 520) - (glass ? 0 : 90);
-  const kept = () => todos().some((x) => x.mail === m().id && !x.done);
+  const room = () => width() - (agentOpen() ? 0 : titleBar().right) - (peek() ? 120 : 0);
+  const narrow = () => room() < (glass ? 520 : 430);
+  const kept = () => todoOf(m().id)?.done === false;
   const foreign = () => body()?.id === m().id && body()!.body.foreign;
   return (
     <View desktop={{ windowDrag: true }} onLayout={(e) => width.set(e.bounds.size.width)} class="h-[52px] flex-row items-center gap-2.5 px-4" style={beside(!agentOpen())}>
@@ -136,18 +173,22 @@ function Tools(props: { mail: Mail }) {
         <If when={foreign()}><IconButton id="translate" icon={translateIcon} on={body()!.body.translated} label={t(translating() === m().id ? "translating" : body()!.body.translated ? "see_original" : "translate_mail")} disabled={translating() === m().id} onPress={() => void translate(m())} /></If>
         <IconButton id="make-todo" icon={todoAdd} on={kept()} label={t(makingTodo() === m().id ? "making_todo" : "make_todo")} disabled={makingTodo() === m().id || (!kept() && !hasAi())} onPress={() => void makeTodo(m())} />
       </Group>
+      <If when={room() >= 360}>
+        <Group>
+          <If when={m().folder !== "archive" && m().folder !== "sent"}><IconButton id="archive" icon={archiveIcon} label={t("do_archive")} onPress={() => act([m()], "archive")} /></If>
+          <If when={m().folder !== "inbox" && m().folder !== "sent"}><IconButton id="to-inbox" icon={inboxIcon} label={t("to_inbox")} onPress={() => act([m()], "inbox")} /></If>
+          <If when={m().folder !== "trash"}><IconButton id="trash" icon={trashIcon} label={t("do_trash")} onPress={() => act([m()], "trash")} /></If>
+        </Group>
+      </If>
+      <If when={room() >= 270}>
+        <Group>
+          <IconButton id="star" icon={m().starred ? starFill : starIcon} on={m().starred} label={t(m().starred ? "unstar" : "star")} onPress={() => act([m()], m().starred ? "unstar" : "star")} />
+          <If when={!narrow()}><IconButton id="unread" icon={unreadIcon} on={m().unread} label={t(m().unread ? "mark_read" : "mark_unread")} onPress={() => act([m()], m().unread ? "read" : "unread")} />
+          <IconButton id="tag" icon={tagIcon} label={t("add_label")} onPress={() => void Menu.popup(labelItems([m()]))} /></If>
+        </Group>
+      </If>
       <Group>
-        <If when={m().folder !== "archive" && m().folder !== "sent"}><IconButton id="archive" icon={archiveIcon} label={t("do_archive")} onPress={() => act([m()], "archive")} /></If>
-        <If when={m().folder !== "inbox" && m().folder !== "sent"}><IconButton id="to-inbox" icon={inboxIcon} label={t("to_inbox")} onPress={() => act([m()], "inbox")} /></If>
-        <If when={m().folder !== "trash"}><IconButton id="trash" icon={trashIcon} label={t("do_trash")} onPress={() => act([m()], "trash")} /></If>
-      </Group>
-      <Group>
-        <IconButton id="star" icon={m().starred ? starFill : starIcon} on={m().starred} label={t(m().starred ? "unstar" : "star")} onPress={() => act([m()], m().starred ? "unstar" : "star")} />
-        <If when={!narrow()}><IconButton id="unread" icon={unreadIcon} on={m().unread} label={t(m().unread ? "mark_read" : "mark_unread")} onPress={() => act([m()], m().unread ? "read" : "unread")} />
-        <IconButton id="tag" icon={tagIcon} label={t("add_label")} onPress={() => void Menu.popup(labelItems([m()]))} /></If>
-      </Group>
-      <Group>
-        <IconButton id="reply" icon={replyIcon} label={t("reply")} onPress={() => void answer(m(), "reply")} />
+        <If when={room() >= 215}><IconButton id="reply" icon={replyIcon} label={t("reply")} onPress={() => void answer(m(), "reply")} /></If>
         <If when={!narrow()} else={<IconButton id="more" icon={moreIcon} label={t("more")} onPress={() => popMail([m()])} />}><IconButton id="reply-all" icon={replyAllIcon} label={t("reply_all")} onPress={() => void answer(m(), "all")} />
         <IconButton id="forward" icon={forwardIcon} label={t("forward")} onPress={() => void answer(m(), "forward")} /></If>
       </Group>
@@ -190,6 +231,8 @@ export function Reader() {
 }
 function Single() {
   effect(() => (peek() ? keymap.bind({ escape: goBack }, { when: "notEditing" }) : undefined));
+  const height = signal(760);
+  const compact = () => height() < 660 && !!todoOf(current()!.id);
   const content = () => { const b = body(); return b && b.id === current()?.id ? b.body : null; };
   effect(() => { if (content()?.html && !blind()) untracked(watchPage); });
   return (
@@ -202,7 +245,7 @@ function Single() {
         </View>
       }
     >
-      <View class="flex-1">
+      <View class="flex-1" onLayout={(e) => height.set(e.bounds.size.height)}>
         <Tools mail={current()!} />
         <If
           when={content()?.html && !blind()}
@@ -214,10 +257,12 @@ function Single() {
             </Scroll>
           }
         >
-          <Header mail={current()!} />
-          <View class="mx-8 mb-6 min-h-[160px] flex-1 overflow-hidden rounded-[10px] bg-background">
-            <WebView testID="html-mail" html={page(content()!.html!)} javaScriptEnabled={false} incognito allowNavigation={[]} onLoadStart={() => { seen = true; }} onLoad={() => { seen = true; }} onError={(e) => outside((e as { url?: string }).url)} style={{ flex: 1 }} />
-          </View>
+          <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1 }}>
+            <Header mail={current()!} web compact={compact()} />
+            <View class="mx-8 min-h-[160px] grow overflow-hidden rounded-[10px] bg-background" classList={{ "mb-6": !compact(), "mb-2": compact() }}>
+              <WebView testID="html-mail" html={page(content()!.html!)} javaScriptEnabled={false} incognito allowNavigation={[]} onLoadStart={() => { seen = true; }} onLoad={() => { seen = true; }} onError={(e) => outside((e as { url?: string }).url)} style={{ flex: 1 }} />
+            </View>
+          </Scroll>
         </If>
       </View>
     </If>

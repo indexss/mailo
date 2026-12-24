@@ -4,7 +4,7 @@ import { NO_CALENDARS, NOT_A_CALENDAR, NOT_MADE_HERE } from "./types";
 import { MailError } from "./wire";
 
 export type Key = { user: string; password: string };
-export type Shelf = { id: string; name: string; color?: string; /** Whether something can be put into it. */ may: boolean; /** Changes whenever anything in it does. */ tag?: string; /** Something in it could not be read. */ part?: boolean };
+export type Shelf = { id: string; name: string; color?: string; /** Whether something can be put into it. */ may: boolean; /** Changes whenever anything in it does. */ tag?: string; /** Something in it could not be read. */ part?: boolean; /** It belongs to somebody else, who lets the person see it. */ foreign?: boolean; /** When mailo last changed something in it: until the server has surely caught up it is read again whatever the tag says. */ again?: number };
 type Node = { name: string; text: string; nodes: Node[]; /** As it is written. */ with?: string };
 const WAIT = 25_000;
 
@@ -46,6 +46,7 @@ async function ask(address: string, o: Asked): Promise<{ url: string; status: nu
       if (o.key && house(url.hostname) !== house(first)) throw new MailError(NO_CALENDARS, "refused");
       const r = await fetch(url, { method: o.method ?? "GET", redirect: "manual", body: o.body, signal: AbortSignal.timeout(WAIT), headers: { "User-Agent": "mailo", ...o.headers, ...(o.key ? { Authorization: `Basic ${Buffer.from(`${o.key.user}:${o.key.password}`).toString("base64")}` } : {}) }, ...(o.ca ? { tls: { ca: o.ca } } : {}) } as RequestInit);
       const to = r.status >= 300 && r.status < 400 && r.status !== 304 ? r.headers.get("location") : null;
+      if (to && (o.method === "DELETE" || o.headers?.["If-Match"])) throw new MailError(NO_CALENDARS, "refused");
       if (!to || hops > 5) return { url: url.href, status: r.status, head: r.headers, text: r.status === 304 ? "" : await read(r) };
       url = new URL(to, url);
     }
@@ -100,14 +101,14 @@ export class Dav {
     });
   }
   /** Every file of a calendar with something in that time, and those the server could not give just now. */
-  async files(calendar: string, from: number, to: number): Promise<{ list: { url: string; text: string }[]; missing: string[] }> {
+  async files(calendar: string, from: number, to: number): Promise<{ list: { url: string; text: string; tag?: string }[]; missing: string[] }> {
     const utc = (t: number) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
     const r = await ask(calendar, { method: "REPORT", key: this.key, ca: this.ca, headers: { ...XML, Depth: "1" }, body: `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${SPACES}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${utc(from)}" end="${utc(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>` });
     good(r);
-    const list: { url: string; text: string }[] = [], missing: string[] = [];
+    const list: { url: string; text: string; tag?: string }[] = [], missing: string[] = [];
     for (const x of every(xml(r.text), "response")) {
       const url = new URL(find(x, "href")?.text.trim() ?? "", r.url).href, text = find(told(x), "calendar-data")?.text;
-      if (text) list.push({ url, text });
+      if (text) list.push({ url, text, tag: find(told(x), "getetag")?.text.trim() || undefined });
       // Gone in the meantime, or an error in the place of the file.
       else if (every(x, "status").some((s) => !/ (?:2\d\d|404|410) /.test(`${s.text} `))) missing.push(url);
     }
@@ -121,6 +122,12 @@ export class Dav {
     if (again && r.status === 405) return;
     if ([403, 405, 501].includes(r.status)) throw new MailError(NOT_MADE_HERE, "refused");
     good(r);
+  }
+  /** Deletes only the version just read. */
+  async remove(url: string, tag: string): Promise<boolean> {
+    const r = await ask(url, { method: "DELETE", key: this.key, ca: this.ca, headers: { "If-Match": tag } });
+    good(r, 412);
+    return r.status !== 412;
   }
   /** Writes a file: a new one, or in the place of the one that had this `tag`. Says no when it has changed since. */
   async put(url: string, text: string, tag: string | null, fresh = false): Promise<boolean> {

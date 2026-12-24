@@ -17,7 +17,7 @@ const MOST = 2 ** 30;
 /** Handled by the window's side, for the files are there. */
 const AWAY = new Set(["saveAttachment", "attach", "wake"]);
 /** For the window that spoke last alone: it is the one the agent is talking to. */
-const PRIVATE = new Set(["show", "look"]);
+const PRIVATE = new Set(["show", "look", "update"]);
 
 /** The key windows show. Made once; whoever has it has the mail. */
 export function key(dir: string): string {

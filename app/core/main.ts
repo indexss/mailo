@@ -21,11 +21,11 @@ const demo = process.argv.some((a) => a.startsWith("--demo"));
 // `--microsoft=JSON`: another place to sign in, for the tests.
 const place = () => ({ ...MICROSOFT, ...JSON.parse(option("microsoft") ?? "{}") });
 
-/** Has the person sign in with the browser of this computer, says who it was, and ends. It touches no keys and no mail, and gives up when the window lets go of it. */
+/** Has the person sign in with the browser of this computer, says who it was, and ends. `--calendar`: they are to allow the calendar too; `--hint=ADDRESS`: who is to sign in. It touches no keys and no mail, and gives up when the window lets go of it. */
 async function enter() {
   const say = (o: object) => process.stdout.write(`${JSON.stringify(o)}\n`), c = new AbortController();
   void (async () => { for await (const _ of Bun.stdin.stream()) { /* only its end counts */ } c.abort(); })();
-  try { say({ who: await signIn({ place: place(), open: (url) => say({ open: url }), signal: c.signal, zh: option("lang") !== "en" }) }); }
+  try { say({ who: await signIn({ place: place(), open: (url) => say({ open: url }), signal: c.signal, zh: option("lang") !== "en", calendar: process.argv.includes("--calendar"), hint: option("hint") }) }); }
   catch (e) { say({ error: wrong(null, e).error }); }
   // The page that says it is done still has to reach the browser.
   await Bun.sleep(300);

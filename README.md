@@ -29,7 +29,7 @@ The AI reads each new mail and writes down what you have to do, with the deadlin
 
 ### Calendar
 
-Your calendars sit next to your mail: those of your mailboxes, any CalDAV account, and calendars you subscribe to by link. Each has its own color. Say an event in one sentence, or drag over free time to add an event or a to-do. You see what it overlaps before anything is added, and events go back to the calendar they belong to.
+Your calendars sit next to your mail: those of your mailboxes, any CalDAV account, and calendars you subscribe to by link. Each has its own color. Say an event in one sentence, or drag over free time to add an event or a to-do. You see what it overlaps before anything is added, and events go back to the calendar they belong to. When a mail settles a date, its event stands above the mail, ready to add, and mailo reminds you before it starts.
 
 <img src="assets/calendar.png" alt="Calendar. Say it in a sentence, or drag over free time. mailo fills in the rest and shows what it overlaps before anything is added." width="100%">
 
@@ -65,7 +65,7 @@ Describe a label in your own words and new mail is sorted into it. Move mail in 
 
 ## Begin
 
-1. Run the line above. mailo is out first on macOS 14 and newer, Apple silicon or Intel, with more systems to follow. The same line updates it.
+1. Run the line above. mailo is out first on macOS 14 and newer, Apple silicon or Intel, with more systems to follow. After that mailo tells you when there is a new version and updates itself when you say so.
 2. Look around: the sample mailbox needs no account.
 3. Add your mail: any mailbox you can sign in to over IMAP with a password. Some providers want an app password in place of your usual one, others have you sign in with your browser.
 4. Add the key of your AI service in Settings. Most services work, and you pay yours directly.

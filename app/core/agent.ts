@@ -4,12 +4,12 @@ import * as ai from "./ai";
 import type { Engine } from "./engine";
 import type { Store } from "./store";
 import { WRITING } from "./writing";
-import { carry, takeBack, TOOLS, toolsFor, use, type Hands, type Result, type Undo, type Work } from "./tools";
+import { carry, IMMEDIATE_TODOS, takeBack, TOOLS, toolsFor, use, type Hands, type Result, type Undo, type Work } from "./tools";
 import type { Api, Event, Look, Past, Talk, TalkItem } from "./types";
 
 type Open = { id: string; result: Result | null; item?: number };
 /** What a tool did for the present question: against doing it twice, and to go on from when the history has to be dropped. */
-type Entry = { key: string; tool: string; input: string; text: string; wrote: boolean; times: number; item?: number; error?: boolean; unsure?: boolean; /** Its result is no longer in the history. */ old?: boolean };
+type Entry = { key: string; tool: string; input: string; text: string; wrote: boolean; times: number; item?: number; todos?: number; error?: boolean; unsure?: boolean; /** Its result is no longer in the history. */ old?: boolean };
 type Saved = { q: { text: string; context: string; item: number } | null; log: Entry[]; lost: { mail: number; action: string }[]; /** So many characters were too many for the model. */ room: number; last: number; items: TalkItem[]; messages: any[]; open: Open[]; mark: string; sets: [string, number[]][]; seen: [number, string][]; past: Past; look: Look; work: Record<number, Work>; undo: Record<number, Undo>; size: number; at: number };
 const EMPTY: Saved = { q: null, log: [], lost: [], room: 0, last: 0, items: [], messages: [], open: [], mark: "", sets: [], seen: [], past: {}, look: {}, work: {}, undo: {}, size: 0, at: 0 };
 /** A question may take so many rounds; more means it is lost. */
@@ -244,7 +244,7 @@ export class Agent {
       if (mine.signal.aborted) return;
       if (!s && !script) throw new ai.AiError("No AI service is set up");
       const kind = s?.kind ?? "anthropic";
-      const offered = toolsFor(this.engine), tools = offered.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
+      const offered = toolsFor(this.engine, t.look), tools = offered.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
       const spoken = (more = "") => `<context>\n${t.q!.context}${more}\n</context>\n\n${t.q!.text}`;
       /** Begins the history anew with a short record: nothing in it can be taken out singly, the services check that. */
       const anew = (room: number) => {
@@ -317,7 +317,7 @@ export class Agent {
           const row = [k], keys = new Set([this.keyOf(turn.calls[k])]);
           while (this.reads(turn.calls[k]) && turn.calls[row.at(-1)! + 1] && this.reads(turn.calls[row.at(-1)! + 1]) && !keys.has(this.keyOf(turn.calls[row.at(-1)! + 1]))) { row.push(row.at(-1)! + 1); keys.add(this.keyOf(turn.calls[row.at(-1)!])); }
           const beside = row.length > 1 ? { sets: new Map(t.sets), seen: new Map(t.seen) } : undefined, left = this.spare;
-          const all = await Promise.all(row.map(async (i) => { const at = Date.now(), r = await this.call(t.open[i], turn.calls[i], mine.signal, beside, left); took.push(`${turn.calls[i].name} ${Date.now() - at} ms`); return r; }));
+          const all = await Promise.all(row.map(async (i) => { const at = Date.now(), r = await this.call(i, turn.calls, mine.signal, beside, left); took.push(`${turn.calls[i].name} ${Date.now() - at} ms`); return r; }));
           if (mine.signal.aborted) return;
           this.spare = left - Math.max(...all.map((r) => r.waited));
           fresh ||= all.some((r) => r.news);
@@ -346,8 +346,8 @@ export class Agent {
   /** Whether a call changes nothing. */
   private reads(c: Call) { return TOOLS.find((x) => x.name === c.name)?.effect === "read" && !(c.name === "briefing" && c.input?.write); }
   /** Carries out one call. `news`: it told something that was not known. `again`: it has been made too often. */
-  private async call(o: Open, c: Call, signal: AbortSignal, beside: Shared | undefined, spare: number): Promise<{ news: boolean; again: boolean; /** How long it waited for mail servers. */ waited: number }> {
-    const t = this.t, tool = TOOLS.find((x) => x.name === c.name), key = this.keyOf(c), waited = 0;
+  private async call(index: number, calls: Call[], signal: AbortSignal, beside: Shared | undefined, spare: number): Promise<{ news: boolean; again: boolean; /** How long it waited for mail servers. */ waited: number }> {
+    const t = this.t, o = t.open[index], c = calls[index], tool = TOOLS.find((x) => x.name === c.name), key = this.keyOf(c), waited = 0;
     const wrote = !!tool && !this.reads(c);
     const at = t.log.findLastIndex((e) => e.key === key), twin = at < 0 ? null : t.log[at];
     if (twin) twin.times++;
@@ -358,6 +358,21 @@ export class Agent {
       if (!wrote && !twin.old && !t.log.slice(at).some((e) => e.wrote)) { o.result = { content: `You made this very call before, and its result has not changed: ${cut(twin.text, 200)}` }; return { news: false, again, waited }; }
     }
     const h = this.hands(signal, beside);
+    if (c.name === "change_todos") {
+      // Count earlier rounds and look ahead so a split batch waits from the first call.
+      const seen = new Set([key]);
+      let n = 0;
+      for (const e of t.log) if (e.todos) { n += e.todos; seen.add(e.key); }
+      for (let j = index + 1; j < calls.length && n < IMMEDIATE_TODOS; j++) {
+        const next = calls[j];
+        if (next.name !== c.name || next.bad) continue;
+        const k = this.keyOf(next);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        for (const rows of [next.input?.add, next.input?.change]) if (Array.isArray(rows)) n += rows.length;
+      }
+      h.otherTodos = n;
+    }
     const undo = { ...t.undo }, log = [...t.log];
     const did = this.add<TalkItem & { kind: "did" }>({ kind: "did", tool: c.name, state: "doing" });
     const began = Date.now(), items = [...t.items];
@@ -367,6 +382,7 @@ export class Agent {
     const finish = (r: Result) => {
       h.save();
       const e: Entry = { key, tool: c.name, input: JSON.stringify(c.input), text: cut(typeof r.content === "string" ? r.content : r.content.map((p) => ("text" in p ? p.text : "(a file, open it again to see it)")).join("\n"), 20_000), wrote: wrote && !r.error, times: (twin?.times ?? 1), error: r.error, unsure: r.unsure };
+      if (c.name === "change_todos" && !r.error) e.todos = r.n;
       t.log.push(e);
       if (r.plan) {
         // The plan takes the place of the line that said it was being made. Without `work` it is done already, but worth showing line by line.

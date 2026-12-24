@@ -68,6 +68,11 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           merge-multiple: true
-      - run: gh release create "$TAG" mailo-macos-* --verify-tag --repo "$GITHUB_REPOSITORY" --title "mailo ${TAG#v}" --notes-file notes.md
+      # What an installed mailo reads to learn of a newer one.
+      - uses: actions/checkout@v5
+        with:
+          path: source
+      - run: sh source/app/tools/manifest.sh "$TAG" . notes.md > latest.json
+      - run: gh release create "$TAG" mailo-macos-* latest.json --verify-tag --repo "$GITHUB_REPOSITORY" --title "mailo ${TAG#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

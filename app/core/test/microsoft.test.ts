@@ -52,6 +52,18 @@ test("the browser signs in, and only the answer to our own question counts", asy
   await until(() => fetch(back).then(() => false, () => true));
 });
 
+test("where another program has the same number at the other address, the browser does not end up there", async () => {
+  const { ms } = await town(), real = Bun.serve;
+  let other: ReturnType<typeof Bun.serve> | undefined, port = "", visits = 0;
+  Bun.serve = ((o: any) => { const s = real(o); if (o.hostname === "127.0.0.1" && !other) other = real({ hostname: "::1", port: s.port, fetch: () => { visits++; return new Response("somebody else"); } }); return s; }) as typeof Bun.serve;
+  try {
+    const who = await signIn({ place: ms.place, open: (u) => { port = new URL(new URL(u).searchParams.get("redirect_uri")!).port; void ms.browse(u).catch(() => {}); }, signal: new AbortController().signal, ms: 3000 });
+    expect(who.email).toBe(ME);
+    expect(port).not.toBe(`${other!.port}`);
+    expect(visits).toBe(0);
+  } finally { Bun.serve = real; void other?.stop(true); }
+});
+
 test("a sign-in that is refused, given up or takes too long ends, and says so", async () => {
   const { ms } = await town(), signal = new AbortController().signal;
   await expect(signIn({ place: ms.place, open: (u) => void ms.browse(u, "no"), signal })).rejects.toThrow(SIGN_IN_STOPPED);

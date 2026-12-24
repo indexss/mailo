@@ -7,7 +7,7 @@ import type { Api, Block, Digest, Happening, Language, Question, Signature } fro
 
 type Words = { points: string[]; recall: string; todo?: string };
 /** `due`: the next such weekday (0 Sunday) after `weeks` whole weeks, and the hour. */
-type Extra = { minutes: number; due?: { day: number; at?: string; weeks?: number }; reply?: { zh: string; en: string }; archive: boolean; rule?: number; labels: number[]; unread?: boolean; starred?: boolean; zh: Words; en: Words };
+type Extra = { minutes: number; at?: { title: Record<Language, string>; where: Record<Language, string> }; due?: { day: number; at?: string; weeks?: number }; reply?: { zh: string; en: string }; archive: boolean; rule?: number; labels: number[]; unread?: boolean; starred?: boolean; zh: Words; en: Words };
 const HOUR = 60, DAY = 1440;
 
 const RULES = { zh: ["促销和打折一律不算待办，建议归档", "老师和房东的邮件不要建议归档"], en: ["Promotions are never to-dos, suggest archiving them", "Never suggest archiving mail from my teachers or my landlord"] };
@@ -29,7 +29,7 @@ const extras: Extra[] = [
   { minutes: 128, archive: true, rule: 0, labels: [],
     zh: { points: ["乳清蛋白粉全场 7 折，所有口味都参加。", "活动到周日午夜结束。", "纯促销邮件，不需要你做任何事。"], recall: "MyProtein 发来的蛋白粉打折广告" },
     en: { points: ["All whey is 30% off, every flavour included.", "The offer ends Sunday at midnight.", "Pure promotion. Nothing for you to do."], recall: "MyProtein advertising a whey sale" } },
-  { minutes: 146, due: { day: 6, at: "18:00" }, reply: { zh: "周六晚上能不能来吃饭", en: "Whether you can come on Saturday" }, archive: false, labels: [3], unread: true,
+  { minutes: 146, due: { day: 6, at: "18:00" }, at: { title: { zh: "和小明聚餐", en: "Dinner with Xiaoming" }, where: { zh: "老地方", en: "The usual place" } }, reply: { zh: "周六晚上能不能来吃饭", en: "Whether you can come on Saturday" }, archive: false, labels: [3], unread: true,
     zh: { points: ["小明约你周六晚上六点聚餐，在老地方。", "位子已经订好了。", "他在等你回一句能不能来。"], recall: "小明约你周六吃饭", todo: "回复小明周六能不能去" },
     en: { points: ["Xiaoming invites you to dinner on Saturday at six, at the usual place.", "The table is booked.", "He is waiting to hear if you can come."], recall: "Xiaoming invites you to dinner on Saturday", todo: "Tell Xiaoming if you can come on Saturday" } },
   { minutes: DAY, archive: true, labels: [2],
@@ -77,6 +77,7 @@ export function seedDemo(store: Store, copies = 1) {
         // Only the summary language's to-dos are kept.
         store.saveDigest(id, lang, lang === store.language ? d : { ...d, todo: null });
       }
+      if (x.at && !c) for (const lang of ["en", "zh"] as Language[]) store.judge(id, lang, { events: [{ title: x.at.title[lang], where: x.at.where[lang], when: ((start) => ({ start, end: start + 2 * 3_600_000 }))(new Date(coming(x.due!)).getTime()) }] });
       if (x.reply && !c) for (const lang of ["en", "zh"] as Language[]) store.judge(id, lang, { reply: x.reply[lang] });
       for (const l of x.labels) store.labelByAi(id, l, true);
     });

@@ -58,15 +58,20 @@ export function ask<K extends keyof Api>(method: K, params: Parameters<Api[K]>[0
 
 let leave: (() => void) | null = null;
 export const cancelSignIn = () => leave?.();
-/** Signs in on Microsoft's page in the browser and adds that mailbox. A program of its own waits for the browser, for it comes back to this computer even when the mail is kept elsewhere. */
-export async function signInMicrosoft(name: string, lang: string) {
+/** Whether the browser is waited for right now; until then the person can still give up. */
+export const signingIn = signal(false);
+type Who = { email: string; name: string; user: string; personal: boolean; refresh: string };
+/** Has the person sign in on Microsoft's page. A program of its own waits for the browser, for it comes back to this computer even when the mail is kept elsewhere. */
+function browser(lang: string, ...more: string[]): Promise<Who> {
   leave?.();
   const programs = config.capabilities.process.execute;
-  const who = await new Promise<{ email: string; name: string; user: string; personal: boolean; refresh: string }>((resolve, reject) => {
+  let mine: Child | null = null;
+  const end = () => mine?.end();
+  leave = end;
+  signingIn.set(true);
+  return new Promise<Who>((resolve, reject) => {
     const lost = () => reject(new CoreError("mailo-core stopped", "stopped"));
-    let mine: Child;
-    try { mine = process.spawn(programs.find((p) => p.endsWith("/mailo-signin")) ?? programs[0], ["signin", `--lang=${lang}`], { stdin: "pipe", lines: true }); } catch { lost(); return; }
-    leave = () => mine.end();
+    try { mine = process.spawn(programs.find((p) => p.endsWith("/mailo-signin")) ?? programs[0], ["signin", `--lang=${lang}`, ...more], { stdin: "pipe", lines: true }); } catch { lost(); return; }
     mine.on("stdout", (line: string) => {
       const m = JSON.parse(line);
       if (m.open) void openUrl(m.open);
@@ -74,8 +79,18 @@ export async function signInMicrosoft(name: string, lang: string) {
       else if (m.error) reject(new CoreError(m.error.message, m.error.kind));
     });
     mine.on("exit", lost);
-  }).finally(() => (leave = null));
+    // One that was given up for a newer one ends later than that one begins.
+  }).finally(() => { if (leave === end) { leave = null; signingIn.set(false); } });
+}
+/** Adds the mailbox that signs in, or renews its sign-in. `calendar`: its calendars are to be read as well. */
+export async function signInMicrosoft(name: string, lang: string, calendar = false) {
+  const who = await browser(lang, ...(calendar ? ["--calendar"] : []));
   await ask("addAccount", { email: who.email, name: name.trim() || who.name, password: who.refresh, microsoft: { user: who.user, personal: who.personal } });
+}
+/** Has the person allow the calendar of a mailbox that is here, and adds its calendars, or has them read again. */
+export async function allowCalendar(email: string, lang: string) {
+  const { user, refresh, personal } = await browser(lang, "--calendar", `--hint=${email}`);
+  return ask("addCalendar", { email, microsoft: { user, refresh, personal } });
 }
 
 export async function openSample(value: string | null) {

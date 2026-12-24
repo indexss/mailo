@@ -45,7 +45,7 @@ function ahead(zone: string, at: number): number {
   const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, +x.value]));
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(at / 1000) * 1000;
 }
-const known = (zone: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); return !/^[+-]/.test(zone); } catch { return false; } };
+export const known = (zone: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); return !/^[+-]/.test(zone); } catch { return false; } };
 
 const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 /** When a rule of a zone (`FREQ=YEARLY;BYMONTH=3;BYDAY=2SU`) begins in a year, on the wall clock. */

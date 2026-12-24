@@ -10,7 +10,8 @@ import closeIcon from "../icons/close.svg";
 import shelvesIcon from "../icons/shelves.svg";
 import plusIcon from "../icons/plus.svg";
 import { ask } from "../core";
-import { accent, again, agentOpen, attempt, calendar, clock, colorOf, date, explain, glow, letGo, lookAhead, monthName, notice, openFrom, ownerName, peek, say, shelfOf, shelves, soonest, stretch, todos, weekday, yearName, type Dated, type Planned, type Todo, type Undone } from "../state";
+import { accent, again, agentOpen, attempt, because, calendar, clock, colorOf, date, explain, filling, glow, letGo, lookAhead, monthName, notice, openFrom, ownerName, peek, reminderOpened, say, shelfOf, shelves, soonest, stretch, todos, upcoming, weekday, yearName, type Dated, type Planned, type Todo, type Undone } from "../state";
+import { Reminders } from "./Reminders";
 import { Answers } from "./Around";
 import { People } from "./Compose";
 import { span } from "./Invitation";
@@ -33,6 +34,10 @@ const kind = signal<"todo" | "event">("event");
 /** The hours the person marked themselves, and whether they did it after their words, which then say no more about the time. */
 const slot = signal<Slot | null>(null);
 const held = signal(false);
+/** The whole days of one out of a mail. Its words say nothing about them. */
+const whole = signal<{ day: string; until: string } | null>(null);
+/** The mail it is made from. */
+let source: { id: number; key: string } | undefined;
 /** While the pointer is still down. */
 const drawing = signal<Slot | null>(null);
 /** The one that is offered again, until it is sent or put away. */
@@ -44,15 +49,18 @@ let reading: Promise<unknown> | null = null;
 /** Whether what is shown was read from other words than those that stand there, and which form it is that is open. */
 let behind = false, sitting = 0;
 /** Puts it aside. One that did not get there is offered again later. */
-const putAway = () => { sitting++; behind = false; failed.set(null); reading = null; spoken = { where: "", people: [] }; hand = { where: null, by: [], out: [] }; words.set(null); wish.set(null); plan.set(null); sure.set(false); slot.set(null); held.set(false); };
+const empty = () => { sitting++; behind = false; source = undefined; failed.set(null); reading = null; spoken = { where: "", people: [] }; hand = { where: null, by: [], out: [] }; wish.set(null); plan.set(null); sure.set(false); slot.set(null); held.set(false); whole.set(null); };
+/** The words go last: at once after them the next one may be filled in. */
+const putAway = () => { empty(); words.set(null); };
 /** Gives it up: that one is offered no more. */
-const stopMaking = () => { const f = failed(); putAway(); if (f) { letGo.add(f.id); again.set(null); attempt(ask("forgetEvent", { id: f.id })); } };
+const stopMaking = () => { const f = failed(); if (f) { letGo.add(f.id); again.set(null); } putAway(); if (f) attempt(ask("forgetEvent", { id: f.id })); };
 const make = () => { chosen.set(null); if (words() === null) { kind.set("event"); words.set(""); } };
 /** Takes the hours that were marked, by dragging or by hand. */
 const mark = (s: Slot) => {
   chosen.set(null);
   if (words() === null) { kind.set("todo"); words.set(""); }
   held.set(!!words());
+  whole.set(null);
   slot.set(s);
   const p = plan();
   plan.set({ of: "", calendar: "", title: "", where: hand.where ?? "", people: hand.by, unclear: [], ...p, when: s, clash: [], past: s.end <= Date.now() });
@@ -61,6 +69,8 @@ const mark = (s: Slot) => {
 const sketch = (p: Pick<Planned, "title" | "when" | "where" | "people" | "of">): Dated => ({ id: "new", calendar: "", uid: "", title: p.title || t(kind() === "todo" ? "calendar_todo" : "calendar_new"), when: p.when, where: p.where, organizer: null, answer: "open", off: false, free: false, series: false, people: p.people.length, sight: "", may: false, account: "", of: p.of });
 const GRAY = "#8e8e93";
 /** A to-do with hours lies among the events. Ticked off, only what of it is over stays. */
+/** Goes to the day of an event and opens it there. */
+const openAt = (e: Dated) => { at.set("day" in e.when ? new Date(`${e.when.day}T12:00`).getTime() : new Date(e.when.start).setHours(12, 0, 0, 0)); chosen.set(keyOf(e)); };
 const planned = (x: Todo): Dated => ({ id: `todo-${x.id}`, calendar: "", uid: "", title: x.text, when: x.at!, where: "", organizer: null, answer: "own", off: x.done, free: false, series: false, people: 0, sight: "", may: false, account: x.account ?? "", of: "" });
 const duties = () => todos().filter((x) => x.at && (!x.done || x.at.start < Date.now())).map(planned);
 const duty = (e: { id: string }) => e.id.startsWith("todo-");
@@ -115,7 +125,7 @@ export function lay(events: Dated[], d: Date, most: number): { boxes: Box[]; mor
 const look = (e: Dated) => ({ color: e.id === "new" ? (kind() === "event" && into()?.color) || accent() : duty(e) ? GRAY : shelfOf(e)?.color ?? colorOf(e.account), dashed: !e.off && (e.answer === "open" || e.answer === "tentative"), filled: (!e.off || duty(e)) && e.answer !== "open" });
 const pick = (e: Dated) => e.id !== "new" && chosen.set(chosen() === keyOf(e) ? null : keyOf(e));
 /** Two calendars may have different events of the same number. */
-const keyOf = (e: Dated) => (e.id === "new" || duty(e) ? e.id : `${e.of}#${e.calendar}#${e.id}`);
+const keyOf = (e: Dated) => (e.id === "new" || duty(e) ? e.id : JSON.stringify([e.of, e.calendar, e.id]));
 
 function Block(props: { box: Box; short: boolean }) {
   const b = () => props.box, e = () => b().e, l = () => look(e());
@@ -177,18 +187,19 @@ const Back = () => (
 );
 const stamp = (ms: number) => { const d = new Date(ms); return `${name(d)}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 /** A day and an hour, to set by hand. It counts when the panel closes. */
-function Moment(props: { id: string; label: string; value: number; onChange: (ms: number) => void }) {
+function Moment(props: { whole?: boolean; id: string; label: string; value: number; onChange: (ms: number) => void }) {
   const open = signal(false), value = signal<string | null>(null);
+  const shown = () => props.whole ? name(new Date(props.value)) : stamp(props.value);
   const turn = (on: boolean) => {
-    if (on) value.set(stamp(props.value));
-    else if (open() && value() && value() !== stamp(props.value)) props.onChange(new Date(value()!).getTime());
+    if (on) value.set(shown());
+    else if (open() && value() && value() !== shown()) props.onChange(new Date(props.whole ? `${value()}T12:00` : value()!).getTime());
     open.set(on);
   };
   return (
     <View class="flex-row items-center">
       <Text class="w-[60px] text-[12px] text-muted-foreground">{props.label}</Text>
       <DatePicker
-        open={open()} onOpenChange={(e) => turn(e.open)} value={value()} onChange={(e) => value.set(e.value as string | null)} timePrecision="minute" align="end" offset={4} accessibilityLabel={props.label} {...CALENDAR}
+        open={open()} onOpenChange={(e) => turn(e.open)} value={value()} onChange={(e) => value.set(e.value as string | null)} timePrecision={props.whole ? undefined : "minute"} align="end" offset={4} accessibilityLabel={props.label} {...CALENDAR}
         itemClass="group h-7 min-w-8 items-center justify-center rounded-full px-1.5 hover:bg-muted selected:bg-foreground disabled:opacity-40"
         timeClass="mt-2 flex-row items-center justify-between border-t border-border pt-2"
         timeLabel={<Text class="text-[12px] text-muted-foreground">{t("calendar_hour")}</Text>}
@@ -197,7 +208,7 @@ function Moment(props: { id: string; label: string; value: number; onChange: (ms
         segmentClass="text-[13px] text-foreground tabular-nums focus:bg-control"
         separatorClass="text-[13px] text-foreground"
         footer={<View class="flex-row justify-end pt-3"><Button id={`${props.id}-ok`} primary label={t("ok")} onPress={() => turn(false)} /></View>}
-        trigger={<View testID={props.id} class="rounded-md bg-control px-2 py-[3px]"><Text class="text-[12.5px] leading-[18px] text-foreground tabular-nums">{`${date(new Date(props.value))} ${weekday(new Date(props.value))}  ${clock(new Date(props.value))}`}</Text></View>}
+        trigger={<View testID={props.id} class="rounded-md bg-control px-2 py-[3px]"><Text class="text-[12.5px] leading-[18px] text-foreground tabular-nums">{`${date(new Date(props.value))} ${weekday(new Date(props.value))}${props.whole ? "" : `  ${clock(new Date(props.value))}`}`}</Text></View>}
       />
     </View>
   );
@@ -237,7 +248,82 @@ function Duty(props: { of: Todo }) {
   );
 }
 
-function Detail(props: { of: Dated }) {
+/** Whole days include the last day shown. The file ends at the start of the next one. */
+function Whole(props: { id: string; value: { day: string; until: string }; onChange: (w: { day: string; until: string }) => void }) {
+  const from = () => new Date(`${props.value.day}T12:00`), until = () => new Date(`${props.value.until}T12:00`);
+  const move = (ms: number) => {
+    const days = Math.round((until().getTime() - from().getTime()) / 86_400_000);
+    props.onChange({ day: name(new Date(ms)), until: name(plus(new Date(ms), days)) });
+  };
+  return (
+    <View class="gap-1.5 py-1">
+      <Moment whole id={`${props.id}-from`} label={t("calendar_from")} value={from().getTime()} onChange={move} />
+      <Moment whole id={`${props.id}-to`} label={t("calendar_to")} value={plus(until(), -1).getTime()} onChange={(ms) => props.onChange({ day: props.value.day, until: name(plus(new Date(Math.max(ms, from().getTime())), 1)) })} />
+    </View>
+  );
+}
+
+/** Keep the version the person started with, even if a refresh arrives while they type. */
+function EventActions(props: { of: Dated }) {
+  const work = task(), original = signal<Dated | null>(null), removing = signal(false);
+  const title = signal(""), where = signal(""), when = signal<Dated["when"]>(props.of.when);
+  const start = (remove: boolean) => {
+    const e = props.of;
+    work.error.set(null);
+    title.set(e.title);
+    where.set(e.where);
+    when.set(e.when);
+    removing.set(remove);
+    original.set(e);
+  };
+  const changed = () => title().trim() !== original()?.title || where().trim() !== original()?.where || JSON.stringify(when()) !== JSON.stringify(original()?.when);
+  const save = () => void work.run(async () => {
+    const e = original()!, key = { of: e.of, calendar: e.calendar, event: e.id, revision: e.revision! };
+    const edit = { title: title().trim(), where: where().trim(), when: when() };
+    if (removing()) {
+      await ask("changeEvent", { ...key, remove: true });
+      if (chosen() === keyOf(e)) chosen.set(null);
+      say(t("event_deleted", { t: e.title || t("invite_untitled") }));
+    } else {
+      await ask("changeEvent", { ...key, edit });
+      if (chosen() === keyOf(e)) at.set("day" in edit.when ? new Date(`${edit.when.day}T12:00`).getTime() : edit.when.start);
+      say(t("event_saved", { t: edit.title }));
+    }
+    original.set(null);
+  }, explain);
+  return (
+    <If when={original()} else={
+      <View class="flex-row gap-2 pt-1">
+        <Button id="event-edit" label={t("edit")} onPress={() => start(false)} />
+        <Button id="event-delete" danger label={t("delete")} onPress={() => start(true)} />
+      </View>
+    }>
+      <View class="gap-2 border-t border-border pt-3">
+        <If when={removing()} else={
+          <View class="gap-1.5">
+            <View class="flex-row items-center"><Text class="w-[60px] text-[12px] text-muted-foreground">{t("event_name")}</Text><Field id="edit-title" focus value={title()} onChange={(v) => title.set(v)} most={300} /></View>
+            <If when={"start" in when()} else={<Whole id="edit" value={when() as { day: string; until: string }} onChange={(w) => when.set(w)} />}>
+              <Span id="edit" value={when() as Slot} onChange={(w) => when.set(w)} />
+            </If>
+            <View class="flex-row items-center"><Text class="w-[60px] text-[12px] text-muted-foreground">{t("calendar_where")}</Text><Field id="edit-where" value={where()} onChange={(v) => where.set(v)} most={300} /></View>
+          </View>
+        }>
+          <Text class="text-[13px] leading-[19px] text-foreground">{t("event_delete_confirm")}</Text>
+        </If>
+        <If when={props.of.people}><Text class="text-[12px] leading-[17px] text-muted-foreground">{t("event_notice")}</Text></If>
+        <If when={work.error()}><Text class="text-[12px] leading-[17px] text-warning">{work.error()}</Text></If>
+        <View class="flex-row gap-2">
+          <Button id="edit-cancel" label={t("cancel")} disabled={work.busy()} onPress={() => original.set(null)} />
+          <If when={removing()} else={<Button id="edit-save" primary label={t("save")} disabled={work.busy() || !title().trim() || !changed()} onPress={save} />}>
+            <Button id="event-delete-confirm" danger label={t("delete")} disabled={work.busy()} onPress={save} />
+          </If>
+        </View>
+      </View>
+    </If>
+  );
+}
+
+function Detail(props: { of: Dated; now: number }) {
   const e = () => props.of;
   return (
     <View testID="event-detail" selectable class="gap-1.5 px-4">
@@ -250,10 +336,12 @@ function Detail(props: { of: Dated }) {
       <Text class="text-[12px] leading-[18px] text-muted-foreground">{[e().organizer && e().answer !== "own" && t("invite_from", { who: e().organizer!.name }), e().people > 1 && t("calendar_people", { n: e().people }), e().series && t("calendar_series")].filter(Boolean).join(" · ") || ownerName(e().of)}</Text>
       <If when={shelfOf(e())}><View class="flex-row items-center gap-1.5"><View class="size-[9px] rounded-[3px]" style={{ backgroundColor: shelfOf(e())!.color }} /><Text testID="event-shelf" class="flex-1 text-[12px] leading-[18px] text-muted-foreground" style={{ numberOfLines: 1 }}>{shelfOf(e())!.name}</Text></View></If>
       <If when={!over(e()) && !e().off}>
+        <Reminders id="event" event={e()} now={props.now} />
         <If when={e().may} else={<If when={e().why === "series" && e().answer === "open"}><Text class="text-[12px] leading-[18px] text-muted-foreground">{t("answer_series", { a: ownerName(e().of) })}</Text></If>}>
           <View class="pt-1.5"><Answers id="event" of={e().of} event={e().id} calendar={e().calendar} sight={e().sight} now={e().answer} /></View>
         </If>
       </If>
+      <Each of={e().revision ? [e()] : []} key={keyOf}>{(item) => <EventActions of={item()} />}</Each>
       <View class="gap-1 pt-1.5">
         <If when={e().mail}><Text role="button" testID="event-mail" class="self-start text-[12px] leading-[18px]" style={{ color: accent() }} onPress={() => attempt(openFrom(`event-${e().id}`, e().mail!))}>{t("calendar_mail")}</Text></If>
         <If when={e().web}><Text role="button" testID="event-web" class="self-start text-[12px] leading-[18px]" style={{ color: accent() }} onPress={() => void openUrl(e().web!)}>{t("answer_there")}</Text></If>
@@ -299,7 +387,7 @@ function Make() {
     const d = "day" in p.when ? new Date(`${p.when.day}T12:00`) : new Date(p.when.start);
     if (!untracked(days).some((x) => x.toDateString() === d.toDateString())) at.set(d.setHours(12, 0, 0, 0));
   };
-  const marked = () => (slot() ? { slot: slot()!, hold: held() } : {});
+  const marked = () => (slot() ? { slot: slot()!, hold: held() } : whole() ? { whole: whole()! } : {});
   const type = (text: string) => {
     words.set(text);
     sure.set(false);
@@ -323,7 +411,7 @@ function Make() {
     const p = plan(), c = into();
     // The last words changed when it is or who is invited: that is to be seen before it goes out.
     if (!p || !c || JSON.stringify([p.when, p.people.map((x) => x.email)]) !== seen) return;
-    await ask("createEvent", { of: c.of, calendar: c.id, title: p.title, when: p.when, where: p.where, people: p.people, undone: failed()?.id });
+    await ask("createEvent", { of: c.of, calendar: c.id, title: p.title, when: p.when, where: p.where, people: p.people, undone: failed()?.id, from: source });
     // Meanwhile another one may stand there.
     if (form === sitting) stopMaking();
   }, explain);
@@ -341,7 +429,7 @@ function Make() {
     if (id !== null) say([t("todo_made", { t: title }), p && span(p.when)].filter(Boolean).join("  "), () => { notice.set(null); attempt(ask("removeTodo", { id })); });
   }, explain);
   const turnTo = (k: "todo" | "event") => { kind.set(k); sure.set(false); work.error.set(null); };
-  const ready = () => sure() || slot() !== null;
+  const ready = () => sure() || slot() !== null || whole() !== null;
   const name = () => plan()?.title.trim() ?? "";
   const known = (name: string, a: { name: string; email: string }) => { const p = plan()!; plan.set({ ...p, unclear: p.unclear.filter((x) => x.name !== name), people: [...p.people.filter((x) => x.email !== a.email), a] }); };
   return (
@@ -353,9 +441,9 @@ function Make() {
       <View class="flex-row px-4"><Field id="event-words" focus value={words() ?? ""} hint={t(slot() ? (kind() === "todo" ? "calendar_hint_todo" : "calendar_hint_slot") : kind() === "todo" ? "calendar_hint_due" : "calendar_hint")} most={1000} onChange={type} onSubmit={() => (kind() === "todo" ? add() : read())} /></View>
       <If when={plan()} else={<If when={sure() && !work.busy()}><Text class="px-4 text-[12px] leading-[18px] text-warning">{t("calendar_no_time")}</Text></If>}>
         <View class="gap-1 px-4">
-          <If when={failed()}><Text testID="event-again" class="text-[12px] leading-[18px] text-warning">{`${t("calendar_again")}${failed()!.reason ? ` ${failed()!.reason}` : ""}`}</Text></If>
+          <If when={failed()}><Text testID="event-again" class="text-[12px] leading-[18px] text-warning">{`${t("calendar_again")}${because(failed()!.reason)}`}</Text></If>
           <If when={sure()}><Text testID="event-title" class="text-[14px] leading-[20px] font-medium text-foreground">{plan()!.title}</Text></If>
-          <If when={"start" in plan()!.when} else={<Text testID="event-when" class="text-[13px] leading-[19px] text-foreground">{span(plan()!.when)}</Text>}><View testID="event-when"><Span id="making" value={plan()!.when as Slot} onChange={mark} /></View></If>
+          <If when={"start" in plan()!.when} else={<If when={whole()} else={<Text testID="event-when" class="text-[13px] leading-[19px] text-foreground">{span(plan()!.when)}</Text>}><View testID="event-when"><Whole id="making" value={whole()!} onChange={(w) => { whole.set(w); plan.set({ ...plan()!, when: w, past: over(sketch({ ...plan()!, when: w })) }); }} /></View></If>}><View testID="event-when"><Span id="making" value={plan()!.when as Slot} onChange={mark} /></View></If>
           <If when={ready() && kind() === "event"}><View class="flex-row items-center"><Text class="w-[60px] text-[12px] text-muted-foreground">{t("calendar_where")}</Text><Field id="event-where" value={plan()!.where} onChange={(where) => plan.set({ ...plan()!, where })} most={300} /></View></If>
           <If when={plan()!.past}><Text class="text-[12px] leading-[18px] text-warning">{t("calendar_past")}</Text></If>
           <Each of={plan()!.clash.slice(0, 2)}>{(c) => <Text class="text-[12px] leading-[18px] text-warning">{t("clash", { s: c().title || t("invite_untitled"), n: c().minutes })}</Text>}</Each>
@@ -414,14 +502,32 @@ export function CalendarPage() {
   const events = all;
   // One that did not get there is offered again, once nothing else is being made.
   effect(() => { const f = again(), busy = words() !== null || !!panel(); const was = untracked(failed); if (was && !shelves().undone.some((x) => x.id === was.id)) return untracked(putAway); if (!f || busy) return; untracked(() => { const m = f.made; failed.set(f); kind.set("event"); words.set(m.title); wish.set(m.calendar ? { of: m.of, id: m.calendar } : null); plan.set({ calendar: "", ...m, unclear: [], clash: [], past: false }); sure.set(true); }); });
+  // Out of a mail: all of it is filled in already, and only a press puts it into the calendar.
+  effect(() => { const f = filling(); if (!f) return; untracked(() => {
+    filling.set(null); panel.set(null); chosen.set(null); empty();
+    const { title, when, where } = f.event;
+    source = { id: f.mail, key: f.event.key };
+    kind.set("event"); words.set(title);
+    if ("start" in when) { slot.set(when); held.set(true); } else whole.set(when);
+    plan.set({ of: "", calendar: "", title, when, where, people: [], unclear: [], clash: [], past: false }); sure.set(true);
+    at.set("day" in when ? new Date(`${when.day}T12:00`).getTime() : new Date(when.start).setHours(12, 0, 0, 0));
+  }); });
   const doing = () => todos().find((x) => `todo-${x.id}` === chosen());
-  const event = () => events().find((e) => keyOf(e) === chosen() && !duty(e)) ?? soonest().find((e) => keyOf(e) === chosen());
+  const event = () => events().find((e) => keyOf(e) === chosen() && !duty(e)) ?? soonest().find((e) => keyOf(e) === chosen()) ?? upcoming().find((e) => keyOf(e) === chosen());
   const step = (by: number) => { const d = new Date(at()); at.set(d.setDate(d.getDate() + by * (mode() === "week" ? 7 : 1))); };
   const title = () => {
     const l = days(), a = l[0], b = l.at(-1)!, one = (d: Date, y: boolean) => { const m = monthName(d.getMonth() + 1), n = yearName(d.getFullYear()); return !y ? m : /\d$/.test(n) ? `${m} ${n}` : `${n}${m}`; };
     return a.getMonth() === b.getMonth() ? one(b, true) : `${one(a, a.getFullYear() !== b.getFullYear() || !/\d$/.test(yearName(2000)))} – ${one(b, a.getFullYear() !== b.getFullYear() || /\d$/.test(yearName(2000)))}`;
   };
   const state = () => { const c = calendar(); return !shelves().list.length ? "" : !c || c.at === null ? t("calendar_wait") : !c.sure ? t(c.asking ? "calendar_now" : "calendar_part") : Date.now() - c.at > 15 * 60_000 ? t("calendar_at", { at: clock(new Date(c.at)) }) : ""; };
+  effect(() => {
+    const hit = reminderOpened();
+    if (!hit) return;
+    reminderOpened.set(null);
+    panel.set(null);
+    at.set(new Date(hit.start).setHours(12, 0, 0, 0));
+    chosen.set(hit.event);
+  });
   effect(() => { const l = days(); untracked(() => { stretch.set({ from: l[0].getTime(), to: plus(l.at(-1)!, 1).getTime() }); void lookAhead(); }); });
   const timer = setInterval(() => now.set(Date.now()), 60_000), start = setTimeout(() => scroll?.scrollTo({ y: Math.max(0, Math.min(8, new Date().getHours() - 1)) * HOUR - 6, animated: false }), 0);
   cleanup(() => { clearInterval(timer); clearTimeout(start); });
@@ -501,11 +607,12 @@ export function CalendarPage() {
           </Scroll>
         </View>
         <If when={words() !== null || event() || doing() || panel() || width() >= 820}>
-          <View class="border-l border-border" style={{ width: words() !== null || (panel() && !event() && !doing()) ? 300 : 244 }}>
+          <View class="border-l border-border" style={{ width: words() !== null || event()?.revision || (panel() && !event() && !doing()) ? 300 : 244 }}>
             <Scroll style={{ flex: 1 }}>
               <View class="pt-1 pb-6">
+                <If when={words() !== null && event()}><Detail of={event()!} now={now()} /></If>
                 <If when={words() !== null}><Make /></If>
-                <If when={words() === null && event()} else={words() !== null ? null : doing() ? <Duty of={doing()!} /> : panel() ? <ShelfPanel of={panel()!} /> : <><Next label={t("calendar_today")} day={plus(new Date(now()), 0)} /><Next label={t("calendar_tomorrow")} day={plus(new Date(now()), 1)} /><ShelfList /></>}><Detail of={event()!} /></If>
+                <If when={words() === null && event()} else={words() !== null ? null : doing() ? <Duty of={doing()!} /> : panel() ? <ShelfPanel of={panel()!} onOpen={openAt} /> : <><Next label={t("calendar_today")} day={plus(new Date(now()), 0)} /><Next label={t("calendar_tomorrow")} day={plus(new Date(now()), 1)} /><ShelfList /></>}><Detail of={event()!} now={now()} /></If>
               </View>
             </Scroll>
           </View>

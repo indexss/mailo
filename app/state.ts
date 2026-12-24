@@ -2,19 +2,24 @@ import { accentColor, colorScheme, computed, effect, lifecycle, locale, network,
 import { Window } from "nsh/desktop";
 import { setLocale, t } from "nsh/i18n";
 import { ask, CoreError, onCore, openSample, sample, start } from "./core";
-import type { Account, Action, Address, Answer, Body, Briefing, Calendar, Calendars, Dated, Made, Planned, OneCalendar, Day as Around, Desk, Draft, Folder, Idea, Label, Language, Look, Mail, Past, ServerState, Settings, Signature, Talk, Todo, Undone, Waiting } from "./core/types";
-import { CALENDAR_GONE, CALENDAR_HERE, CHANGED, DEALT_WITH, IMAP_OFF, LOCKED, NO_CALENDARS, NO_ORIGINAL, NOT_A_CALENDAR, NOT_MADE_HERE, NOT_REGISTERED, NOT_SENT, SIGN_IN_AGAIN, SIGN_IN_STOPPED, TOO_BIG, TWICE } from "./core/types";
+import type { Account, Action, Address, Answer, Body, Briefing, Calendar, Calendars, Dated, Made, Planned, OneCalendar, Day as Around, Desk, Draft, Folder, Idea, Label, Language, Look, Mail, Near, Offered, Past, ServerState, Settings, Signature, Talk, Todo, Undone, Waiting } from "./core/types";
+import { CALENDAR_ASKS, CALENDAR_GONE, CALENDAR_HERE, CHANGED, DEALT_WITH, IMAP_OFF, LOCKED, NO_CALENDARS, NO_ORIGINAL, NOT_A_CALENDAR, NOT_MADE_HERE, NOT_REGISTERED, NOT_SENT, OTHER_ACCOUNT, SIGN_IN_AGAIN, SIGN_IN_STOPPED, TOO_BIG, TWICE } from "./core/types";
 import { pictures as samplePictures } from "./data/avatars";
 import { group, type Told } from "./notify";
 import * as notifier from "./notifier";
+import { changed, due, ruleFor, shelfKey, type Receipts } from "./reminders";
+import type { Reminder, Reminders } from "./core/types";
 import { tidy } from "./svg";
+import { due as timeToLook, NONE, Updates, type Update } from "./updates";
+import { checkForUpdate, downloadUpdate, installAndRestart, shellInfo } from "nsh/updater";
+import { shownOf } from "./todo";
 
-export type { Account, Address, Answer, Around, Body, Calendar, Dated, OneCalendar, Made, Planned, Briefing, Desk, Draft, Folder, Idea, Label, Language, Mail, Past, Settings, Signature, Todo, Undone, Waiting };
+export type { Account, Address, Answer, Around, Body, Calendar, Dated, OneCalendar, Made, Planned, Briefing, Desk, Draft, Folder, Idea, Label, Language, Mail, Near, Past, Settings, Signature, Todo, Undone, Waiting };
 export type Page = Folder | "starred" | "all" | "drafts" | "triage" | "briefing" | "todos" | "calendar";
 /** `ids`: a list the agent put together, called `name`. */
 export type Place = { page: Page; account?: string; label?: number; ids?: number[]; name?: string };
 
-const saved = Object.fromEntries(await Promise.all(["ui", "completion", "cards", "sidebar", "list", "pictures", "past", "names", "notify", "agent", "unfolded", "done"].map(async (k) => [k, await Storage.getItem(k)] as const)));
+const saved = Object.fromEntries(await Promise.all(["ui", "completion", "cards", "sidebar", "list", "pictures", "past", "names", "notify", "agent", "unfolded", "done", "reminders", "demoReminders", "receipts", "updateLooked", "updateTold"].map(async (k) => [k, await Storage.getItem(k)] as const)));
 const remember = (key: string, value: string) => void Storage.setItem(key, value);
 
 // ---- how it looks
@@ -27,7 +32,7 @@ export function chooseUiLanguage(value: Language | "system") {
   remember("ui", value);
   setLocale(value === "system" ? null : value);
 }
-const chinese = () => locale().startsWith("zh");
+export const chinese = () => locale().startsWith("zh");
 
 export const completion = signal(saved.completion !== "off");
 export function chooseCompletion(value: boolean) { completion.set(value); remember("completion", value ? "on" : "off"); }
@@ -44,7 +49,7 @@ async function permit() {
   try {
     let now = await Notifications.permission();
     // The system asks the person once, when there is mail to tell of.
-    if (now === "default" && notifying() && !sample() && accounts().length) now = await Notifications.requestPermission();
+    if (now === "default" && !sample() && ((notifying() && accounts().length) || remindersOn())) now = await Notifications.requestPermission();
     allowed.set(now);
   } catch { allowed.set("unavailable"); }
 }
@@ -93,7 +98,13 @@ export const pinnedUnread = signal<Record<number, number>>({});
 const everyIdea = signal<Idea[]>([]);
 export const ideas = () => { const only = settings().views.triage; return everyIdea().filter((i) => !only.length || !i.account || only.includes(i.account)); };
 export function dropIdea(key: string) { everyIdea.update((l) => l.filter((i) => i.key !== key)); attempt(ask("dropIdea", { key })); }
-export const todos = signal<Todo[]>([]);
+const everyTodo = signal<Todo[]>([]);
+/** Those of the mailboxes the page of to-dos shows, and what the user wrote themselves. */
+export const todos = Object.assign(() => { const only = settings().views.todos; return everyTodo().filter((x) => !only.length || !x.account || only.includes(x.account)); }, { update: (f: (l: Todo[]) => Todo[]) => everyTodo.update(f) });
+/** The to-do last ticked or taken off in a mail: it stays the one shown there. */
+export const heldTodo = signal<number | null>(null);
+/** The to-do of a mail, whichever mailboxes that page shows. */
+export const todoOf = (mail: number) => shownOf(everyTodo(), mail, heldTodo());
 /** Invitations in a calendar that no mail here brought. */
 export const waiting = signal<Waiting[]>([]);
 /** The calendars there are, and how each looks. */
@@ -143,7 +154,7 @@ function count(said = latest) {
 export const talk = signal<Talk>({ items: [], busy: false });
 export const agentOpen = signal(false);
 /** What only a component can open. */
-export const opens = { settings: () => {} };
+export const opens = { settings: (_at?: "general") => {} };
 
 /** Several mails of the list picked together, with the command or the shift key. Empty when it is just the open one. */
 export const picked = signal<ReadonlySet<number>>(new Set());
@@ -234,12 +245,12 @@ export async function refresh() {
   const mine = ++round;
   const { page, account, label, ids } = place();
   try {
-    const [list, t, d] = await Promise.all([listed({ view: isList() && page !== "drafts" ? (page as Folder) : "inbox", account, label, ids, query: query() }), ask("todos", {}), ask("drafts", {})]);
+    const [list, t, d] = await Promise.all([listed({ view: isList() && page !== "drafts" ? (page as Folder) : "inbox", account, label, ids, query: query() }), ask("todos", { all: true }), ask("drafts", {})]);
     muse();
     if (mine !== round) return;
     unread.set(list.unread);
     pinnedUnread.set(list.pinned);
-    todos.set(t);
+    everyTodo.set(t);
     void lookAround();
     drafts.set(d);
     if (isList() && page !== "drafts") {
@@ -315,12 +326,13 @@ onCore((e) => {
   else if (e.event === "state") refreshState().catch(() => {});
   else if (e.event === "picture") pictures.update((p) => new Map(p).set(e.key, tidy(e.data)));
   else if (e.event === "arrived") tell(e.mails);
-  else if (e.event === "ran") say(t(e.desk ? `ran_${e.desk as "triage" | "todos"}` : "ran_label", { name: e.name ?? "", n: e.looked, hits: e.hits }));
+  else if (e.event === "ran") say(t(e.found ? "ran_events" : e.desk ? `ran_${e.desk as "triage" | "todos"}` : "ran_label", { name: e.name ?? "", n: e.looked, hits: e.hits }));
   else if (e.event === "talk") {
     const fresh = new Map(e.items.map((i) => [i.id, i]));
     talk.update((now) => ({ busy: e.busy, items: [...now.items.map((i) => { const n = fresh.get(i.id); fresh.delete(i.id); return n ?? i; }), ...fresh.values()] }));
   } else if (e.event === "ticks") count(e);
   else if (e.event === "look") dress(e.look);
+  else if (e.event === "update") { if (!installed()) return; opens.settings("general"); void (e.install ? updates.install(e.install) : lookForUpdate()); }
   else if (e.event === "show") {
     if (e.ids) go({ page: "all", ids: e.ids, name: e.name });
     else if (e.mail) attempt(openId(e.mail, e.quiet));
@@ -329,18 +341,18 @@ onCore((e) => {
   } else if (e.event === "error") say(plain(e.message));
   else if (e.event === "calendars") void refreshShelves();
   else if (e.event === "shelved") {
-    const text = t(e.ok ? "shelved" : "shelved_not", { s: e.name, r: e.reason ? ` ${e.reason}` : "" });
+    const text = t(e.ok ? "shelved" : "shelved_not", { s: e.name, r: because(e.reason) });
     say(text);
     if (!e.ok && lifecycle() !== "active") void announce({ id: `shelf:${e.name}`.slice(0, 100), title: t("calendar"), subtitle: "", body: text });
   }
-  else if (e.event === "agenda") { void refreshShelves(); void lookAround(); void lookAhead(); }
+  else if (e.event === "agenda") { void readReminders(); void refreshShelves(); void lookAround(); void lookAhead(); }
   else if (e.event === "created") {
-    const text = t(e.ok ? "created" : "created_not", { s: e.made.title, r: e.reason ? ` ${e.reason}` : "" });
+    const text = t(e.ok ? "created" : "created_not", { s: e.made.title, r: because(e.reason) });
     say(text);
     if (!e.ok && lifecycle() !== "active") void announce({ id: `event:${e.made.title}`.slice(0, 100), title: t("calendar"), subtitle: "", body: text });
   }
   else if (e.event === "responded") {
-    const text = t(e.ok ? `responded_${e.answer}` : "responded_not", { s: e.title || t("invite_untitled"), r: e.reason ? ` ${e.reason}` : "" });
+    const text = t(e.ok ? `responded_${e.answer}` : "responded_not", { s: e.title || t("invite_untitled"), r: because(e.reason) });
     say(text);
     if (!e.ok && lifecycle() !== "active") void announce({ id: `answer:${e.title}`.slice(0, 100), title: t("answer_title"), subtitle: "", body: text });
   }
@@ -350,8 +362,8 @@ onCore((e) => {
 /** On the Mac a small program of ours shows it, with the sender's picture; elsewhere, and if that one cannot, the framework does. */
 async function announce(n: Told) {
   const { avatar: a, ...words } = n, face = (key?: string) => (key ? pictures().get(key) : undefined);
-  if (platform.os === "macos" && !sample() && await notifier.show({ ...words, avatar: a && { initials: a.initials, hue: a.hue, picture: face(a.picture), badge: face(a.badge) } })) return;
-  await Notifications.show({ id: n.id, title: n.title, body: [n.subtitle, n.body].filter(Boolean).join("\n") }).catch(() => {});
+  if (platform.os === "macos" && !sample() && await notifier.show({ ...words, avatar: a && { initials: a.initials, hue: a.hue, picture: face(a.picture), badge: face(a.badge) } })) return true;
+  return Notifications.show({ id: n.id, title: n.title, body: [n.subtitle, n.body].filter(Boolean).join("\n") }).catch(() => false);
 }
 const tell = group((n) => {
   // Whoever is looking at mailo sees the mail come in.
@@ -364,17 +376,93 @@ const hush = (ids: number[]) => { if (allowed() === "granted") for (const id of 
 /** Whether the main window is open. mailo goes on receiving without it where the system keeps programs without windows. */
 export const shown = signal(true);
 export function showWindow() { if (shown()) Window.get("main")?.focus(); else shown.set(true); }
+effect(() => {
+  if (lifecycle() === "active" && !sample() && ready()) untracked(() => void permit());
+});
+let known = 0;
+effect(() => { const n = accounts().length; if (n && n !== known) untracked(() => void permit()); known = n; });
+
+// ---- calendar reminders on this computer, even while the connection is down
+
+const preferences = signal<Reminders>(JSON.parse(saved.reminders ?? "{}")), examples = signal<Reminders>(JSON.parse(saved.demoReminders ?? "{}"));
+export const reminders = () => sample() ? examples() : preferences();
+function saveReminders(r: Reminders) {
+  (sample() ? examples : preferences).set(r);
+  remember(sample() ? "demoReminders" : "reminders", JSON.stringify(r));
+  void permit();
+}
+export const setReminder = (key: string, rule: Reminder) => saveReminders(changed(reminders(), key, rule));
+export const reminderOpened = signal<Receipts[string] | null>(null);
+export const upcoming = signal<Dated[]>([]);
+const receipts: Receipts = JSON.parse(saved.receipts ?? "{}");
 try {
   Notifications.on("press", async ({ id }) => {
     showWindow();
+    if (id.startsWith("remind:") && !sample()) {
+      const hit = Object.values(receipts).find((r) => r.id === id);
+      go({ page: "calendar" });
+      if (hit) reminderOpened.set(hit);
+      return;
+    }
     go({ page: "inbox" });
     if (!id.startsWith("mail:")) return;
     const m = await mailOf(Number(id.slice(5)));
     if (m) await openMail(m); else say(t("mail_gone"));
   });
 } catch { /* This system has no notifications. */ }
-let known = 0;
-effect(() => { const n = accounts().length; if (n && n !== known) untracked(() => void permit()); known = n; });
+
+export const remindersOn = () => shelves().list.some((c) => {
+  const r = ruleFor(reminders(), shelfKey(c.of, c.id));
+  return !c.hidden && (r.timed.length || r.days.length);
+}) || Object.values(reminders()).some((r) => r.timed?.length || r.days?.length || r.later);
+
+let readingReminders = 0;
+async function readReminders() {
+  const mine = ++readingReminders;
+  if (sample() || !shelves().list.length) return;
+  const from = new Date().setHours(0, 0, 0, 0), end = new Date(from);
+  end.setDate(end.getDate() + 3);
+  const c = await ask("calendar", { from, to: end.getTime(), quiet: true }).catch(() => null);
+  if (c && mine === readingReminders) upcoming.set(c.events);
+}
+let calendarsSeen = "";
+effect(() => {
+  const list = shelves().list, which = JSON.stringify(list.map((c) => [c.of, c.id, c.hidden]));
+  if (calendarsSeen === which) return;
+  calendarsSeen = which;
+  untracked(() => {
+    if (!list.length) upcoming.set([]);
+    else { void readReminders(); void permit(); }
+  });
+});
+// Roll the window forward independently of which page is open.
+setInterval(() => void readReminders(), 30 * 60_000);
+let alarm: ReturnType<typeof setTimeout> | undefined;
+const pending = new Set<string>();
+function ring() {
+  clearTimeout(alarm);
+  if (sample() || allowed() !== "granted") return;
+  const now = Date.now(), visible = new Set(shelves().list.filter((c) => !c.hidden).map((c) => shelfKey(c.of, c.id)));
+  const { ring: notes, next } = due(upcoming(), reminders(), receipts, now, visible);
+  for (const { e, key, receipt } of notes) {
+    if (pending.has(key)) continue;
+    pending.add(key);
+    const d = new Date(receipt.start), n = Math.ceil((receipt.start - now) / 60_000);
+    const subtitle = "day" in e.when ? [date(d), t("invite_all_day")].join(" · ") : [clock(d), n > 0 ? t("remind_in", { n }) : n === 0 ? t("remind_now") : ""].filter(Boolean).join(" · ");
+    void announce({ id: receipt.id, title: e.title || t("invite_untitled"), subtitle, body: e.where }).then((shown) => {
+      pending.delete(key);
+      if (!shown) { setTimeout(ring, 30_000); return; }
+      receipts[key] = receipt;
+      for (const [k, r] of Object.entries(receipts)) if (r.start < now - 3 * 86_400_000) delete receipts[k];
+      remember("receipts", JSON.stringify(receipts));
+    });
+  }
+  if (Number.isFinite(next)) alarm = setTimeout(ring, Math.max(1, next - Date.now()));
+}
+effect(() => {
+  upcoming(); reminders(); shelves(); allowed();
+  untracked(ring);
+});
 
 /** Where mailo runs, and how the line to there is. */
 export const server = signal<ServerState>({ address: null, state: "here" });
@@ -384,6 +472,7 @@ let brief: ReturnType<typeof setTimeout> | undefined;
 function lineIs(s: ServerState) {
   server.set({ address: s.address, state: s.state, reason: s.reason });
   clearTimeout(brief);
+  if (s.state === "connected") void readReminders();
   if (s.state === "here" || s.state === "connected") cutOff.set(false); else brief = setTimeout(() => cutOff.set(true), 2500);
 }
 
@@ -402,11 +491,20 @@ effect(() => {
   const now = `${wakeCount()} ${network().kind}`;
   if (now === link) return;
   link = now;
+  clearTimeout(alarm);
+  // On wake, give changes made elsewhere a moment to arrive before using the last known times.
+  alarm = setTimeout(ring, 1500);
+  void readReminders();
   if (network().online) ask("wake", { lost: true }).catch(() => {});
 });
 
 /** Forgets what the last program told; another one follows. */
 function clear() {
+  ++readingReminders;
+  ++asks.shelves;
+  upcoming.set([]);
+  shelves.set({ list: [], offers: [], homes: [], undone: [] });
+  reminderOpened.set(null);
   ready.set(false);
   accounts.set([]);
   current.set(null);
@@ -414,6 +512,10 @@ function clear() {
   mails.set([]);
   briefings.set([]);
   everyIdea.set([]);
+  everyTodo.set([]);
+  heldTodo.set(null);
+  // What it would take back was done elsewhere; the same numbers mean other things here.
+  if (notice()?.undo) notice.set(null);
   triage.set([]);
   spared.set(new Set());
   latest = { off: [], turn: 0 };
@@ -442,19 +544,21 @@ export function restart() { clear(); start(); connect(); }
 
 // ---- doing things
 
-export type Notice = { text: string; undo?: () => void };
+export type Notice = { text: string; undo?: () => void; /** Leads to where there is more of it. */ more?: () => void };
 export const notice = signal<Notice | null>(null);
 let fade: ReturnType<typeof setTimeout> | undefined;
-export function say(text: string, undo?: () => void) {
+export function say(text: string, undo?: () => void, more?: () => void) {
   clearTimeout(fade);
-  notice.set({ text, undo });
-  fade = setTimeout(() => notice.set(null), undo ? 7000 : 5000);
+  notice.set({ text, undo, more });
+  fade = setTimeout(() => notice.set(null), undo || more ? 7000 : 5000);
 }
 /** What went wrong, in the user's language where mailo knows the case. */
 /** What the system calls the place where it keeps passwords. */
 export const keeps = () => ({ store: t(platform.os === "macos" ? "store_macos" : platform.os === "windows" ? "store_windows" : "store_linux") });
 export const plain = (message: string) => (message.includes(LOCKED) ? t(platform.os === "macos" ? "error.locked" : "error.locked_ring") : message === TWICE ? t("error.twice") : message === NO_ORIGINAL ? t("error.no_original") : OURS[message] ? t(OURS[message]) : message);
-const OURS: Record<string, "error.not_sent" | "error.sign_in_again" | "error.imap_off" | "error.not_registered" | "error.too_big" | "error.sign_in_stopped" | "error.no_calendars" | "error.not_a_calendar" | "error.calendar_here" | "error.calendar_gone" | "error.changed" | "error.dealt_with" | "error.not_made_here"> = { [NOT_SENT]: "error.not_sent", [NO_CALENDARS]: "error.no_calendars", [NOT_A_CALENDAR]: "error.not_a_calendar", [CALENDAR_HERE]: "error.calendar_here", [CALENDAR_GONE]: "error.calendar_gone", [CHANGED]: "error.changed", [DEALT_WITH]: "error.dealt_with", [NOT_MADE_HERE]: "error.not_made_here", [SIGN_IN_AGAIN]: "error.sign_in_again", [IMAP_OFF]: "error.imap_off", [NOT_REGISTERED]: "error.not_registered", [TOO_BIG]: "error.too_big", [SIGN_IN_STOPPED]: "error.sign_in_stopped" };
+/** Why something was not done, to be put behind the words that say so. */
+export const because = (reason?: string) => (reason ? ` ${plain(reason)}` : "");
+const OURS: Record<string, "error.not_sent" | "error.sign_in_again" | "error.imap_off" | "error.not_registered" | "error.too_big" | "error.sign_in_stopped" | "error.no_calendars" | "error.not_a_calendar" | "error.calendar_here" | "error.calendar_gone" | "error.changed" | "error.dealt_with" | "error.not_made_here" | "error.calendar_asks" | "error.other_account"> = { [NOT_SENT]: "error.not_sent", [NO_CALENDARS]: "error.no_calendars", [NOT_A_CALENDAR]: "error.not_a_calendar", [CALENDAR_HERE]: "error.calendar_here", [CALENDAR_GONE]: "error.calendar_gone", [CHANGED]: "error.changed", [DEALT_WITH]: "error.dealt_with", [NOT_MADE_HERE]: "error.not_made_here", [CALENDAR_ASKS]: "error.calendar_asks", [OTHER_ACCOUNT]: "error.other_account", [SIGN_IN_AGAIN]: "error.sign_in_again", [IMAP_OFF]: "error.imap_off", [NOT_REGISTERED]: "error.not_registered", [TOO_BIG]: "error.too_big", [SIGN_IN_STOPPED]: "error.sign_in_stopped" };
 export const lineError = (kind?: string | null) => t(`error.${(LINE.has(kind ?? "") ? kind : "offline") as "offline"}`);
 const LINE = new Set(["offline", "badlink", "openline", "badkey", "oldserver", "newserver", "taken", "notmoved", "busy", "gone"]);
 export function explain(e: unknown): string {
@@ -462,6 +566,31 @@ export function explain(e: unknown): string {
   return OURS[message] ? plain(message) : kind === "login" ? t("error.login", { m: message }) : kind === "network" ? t("error.network", { m: message }) : kind === "unsure" ? t("error.unsure") : kind === "stopped" ? t("core_gone") : LINE.has(kind ?? "") ? lineError(kind) : plain(message);
 }
 export const attempt = (p: Promise<unknown>) => void p.catch((e) => say(explain(e)));
+
+// ---- a newer mailo
+
+/** Which mailo this is, where it can bring itself up to date: only the public one knows from where. */
+export const installed = signal<string | null>(shellInfo().version ?? null);
+export const update = signal<Update>(NONE);
+export const updates = new Updates({ check: () => checkForUpdate(), download: (heard) => downloadUpdate(heard), install: () => installAndRestart() }, { show: update.set, writing: () => letters() > 0, hold: moving.set });
+let byHand = false;
+export function lookForUpdate() { byHand = true; return updates.look(); }
+/** Once a day, without a word when nothing is new. It never installs by itself. One that is known already may have been withdrawn or followed by another. */
+function lookDaily() {
+  if (sample() || !timeToLook(Number(saved.updateLooked), Date.now())) return;
+  byHand = false;
+  void updates.look(true).then((ok) => { if (ok) remember("updateLooked", (saved.updateLooked = String(Date.now()))); });
+}
+if (installed()) { setTimeout(lookDaily, 15_000); setInterval(lookDaily, 3_600_000); }
+/** Whether somebody has the main window in front of them. A window in a test never is, so the tests answer for it. */
+export const attended = { now: () => lifecycle() === "active" && shown() };
+/** Each version is told of once, when somebody is there to see it, and not over another notice: that may hold the only way to take something back. */
+effect(() => {
+  const v = update().fresh?.version;
+  if (!v || v === saved.updateTold || !attended.now() || notice()) return;
+  remember("updateTold", (saved.updateTold = v));
+  if (!byHand) untracked(() => say(t("update_told", { v }), undefined, () => opens.settings("general")));
+});
 
 export function go(to: Place) {
   limit = PAGE;
@@ -486,11 +615,16 @@ export function search(text: string) {
 
 /** Forged mail and spam never load pictures by themselves: that would tell their senders someone is there. */
 export const loadsPictures = (m: Mail) => pictured() && m.folder !== "spam" && m.verified !== false;
+/** The events the open mail settles, and one of them that is to be changed before it goes into a calendar. */
+export const offers = signal<{ id: number; list: Offered[] } | null>(null);
+export const filling = signal<{ event: Offered; mail: number } | null>(null);
+export function fill(event: Offered, mail: number) { filling.set({ event, mail }); go({ page: "calendar" }); }
 /** Asks what the calendars know: of the shown mail's time, and which invitations came without a mail. */
 async function lookAround() {
   const b = body(), mine = ++arounds;
   await Promise.all([
     ask("waiting", {}).then((w) => { if (mine === arounds) waiting.set(w); }, () => {}),
+    b && ask("offered", { id: b.id }).then((list) => { if (mine === arounds && body()?.id === b.id) offers.set({ id: b.id, list }); }, () => {}),
     b?.body.invite && ask("day", { mail: b.id, ahead: ahead(b.body.invite.when) }).then((day) => { if (mine === arounds && body()?.id === b.id) around.set({ id: b.id, day }); }, () => {}),
   ]);
 }
@@ -517,7 +651,7 @@ async function show(m: Mail, pictures = loadsPictures(m)) {
   const put = (b: Body) => { if (mine === turn && current()?.id === m.id) body.set({ id: m.id, body: b }); };
   const b = await ask("body", how);
   put(b);
-  if (b.invite && mine === turn) void lookAround();
+  if (mine === turn) void lookAround();
   if (b.remoteImages && pictures && mine === turn) put({ ...(await ask("images", how)), ...(b.invite ? { invite: b.invite } : {}) });
 }
 export async function openMail(m: Mail, quiet = false) {
@@ -627,12 +761,13 @@ export const folderName = (id: string, account?: string) => (id[0] === "/" ? acc
 // ---- the agent
 
 const CARDS = ["small", "medium", "large"] as const;
-const lookNow = (): Look => ({ interface_language: uiLanguage(), card_size: CARDS[cards()], notifications: notifying(), load_pictures: pictured(), completion: completion(), names: Object.fromEntries(accounts().map((a) => [a.email, boxName(a)])) });
+const lookNow = (): Look => ({ interface_language: uiLanguage(), card_size: CARDS[cards()], notifications: notifying(), reminders: reminders(), load_pictures: pictured(), completion: completion(), ...(installed() ? { update: { installed: installed()!, newer: update().fresh?.version, notes: update().fresh?.notes?.slice(0, 3000), ...(update().fresh?.canInstall === false ? { by_hand: true as const } : {}) } } : {}), names: Object.fromEntries(accounts().map((a) => [a.email, boxName(a)])) });
 /** Changes the settings the window keeps itself, as the agent asks. */
 function dress(l: Look) {
   if (l.interface_language) chooseUiLanguage(l.interface_language);
   if (l.card_size) chooseCards(CARDS.indexOf(l.card_size));
   if (l.notifications !== undefined) chooseNotifying(l.notifications);
+  if (l.reminder) setReminder(l.reminder.key, l.reminder.rule);
   if (l.load_pictures !== undefined) choosePictured(l.load_pictures);
   if (l.completion !== undefined) chooseCompletion(l.completion);
   for (const [email, name] of Object.entries(l.names ?? {})) { const a = accounts().find((x) => x.email === email); nameBox(email, a && name === plainName(a) ? "" : name); }

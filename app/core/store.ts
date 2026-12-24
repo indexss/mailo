@@ -535,6 +535,21 @@ export class Store {
     this.db.query("DELETE FROM habits WHERE id <= (SELECT max(id) FROM habits) - 400").run();
   }
   unhabit(what: string, mail: number) { this.db.query("DELETE FROM habits WHERE mail = ? AND what = ?").run(mail, what); }
+  /** Does something that may note a habit about a mail, and gives what takes back just that. */
+  slip(mail: number, work: () => void): () => void {
+    type Kept = [id: number, at: number, what: string, mail: number, sender: string, email: string, subject: string, note: string];
+    const now = () => this.db.query<{ id: number }, [number]>("SELECT id, at, what, mail, sender, email, subject, note FROM habits WHERE mail = ?").values(mail) as Kept[];
+    const before = now();
+    work();
+    const after = now(), made = after.filter((h) => !before.some((b) => b[0] === h[0])), gone = before.filter((h) => !after.some((a) => a[0] === h[0]));
+    return () => {
+      // Something later took the place of what was noted: that holds.
+      const here = new Set(now().map((h) => h[0]));
+      if (made.some((h) => !here.has(h[0]))) return;
+      for (const h of made) this.db.query("DELETE FROM habits WHERE id = ?").run(h[0]);
+      for (const h of gone) this.db.query("INSERT OR IGNORE INTO habits (id, at, what, mail, sender, email, subject, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(...h);
+    };
+  }
   /** What the user did lately with mail from the same sender or the same organization. Few, because they travel with every new mail. */
   habits(email: string, limit = 6) {
     if (!this.get("learning", true)) return [];

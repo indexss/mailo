@@ -10,19 +10,20 @@ import { darken } from "./dark";
 import { drawable } from "./icon";
 import { foreign, translate, translated } from "./translate";
 import { DEMO_WORDS, demoAgent, demoBriefing, demoCompose, demoQuestions, demoSignatures, demoThoughts, sampleShelf } from "./demo";
-import { maybe, plainUid } from "./invite";
+import { inZone, maybe, onWall, plainUid } from "./invite";
 import { build, escapeHtml, hidden, parse, type Parsed, reachable } from "./mime";
 import { download, leaf } from "./files";
 import { signed, tidy } from "./signature";
 import type { Secrets } from "./secrets";
 import { alike, avatarOf, same, type AccountRow, type Find, type Found, type Row, type Spot, type Store, type Way } from "./store";
 import { relink } from "./links";
-import type { Signature, Account, Action, Address, Api, Arrival, Body, Briefing, Calendar, Calendars, Dated, Day, Draft, Event, Folder, Idea, Invite, Known, Waiting, Mark, Server, Past, Made, OneCalendar, Planned, Undone } from "./types";
-import { CALENDAR_GONE, CALENDAR_HERE, CHANGED, DEALT_WITH, IMAP_OFF, NO_CALENDARS, NO_ORIGINAL, NOT_SENT, SIGN_IN_AGAIN, TOO_BIG, TWICE } from "./types";
-import { Agenda, meOf, type Owner, type Range, sightOf, speaksOf, wishOf } from "./agenda";
+import type { Signature, Account, Action, Address, Api, Arrival, Body, Briefing, Calendar, Calendars, Dated, Day, Draft, Event, Folder, Idea, Invite, Known, Waiting, Mark, Near, Server, Settled, Offered, Past, Made, OneCalendar, Planned, Undone } from "./types";
+import { CALENDAR_ASKS, CALENDAR_GONE, CALENDAR_HERE, CHANGED, DEALT_WITH, IMAP_OFF, NO_CALENDARS, NO_ORIGINAL, NOT_SENT, OTHER_ACCOUNT, SIGN_IN_AGAIN, TOO_BIG, TWICE } from "./types";
+import { Agenda, meOf, sameEvent, type Owner, type Range, sightOf, speaksOf, wishOf } from "./agenda";
+import { Outlook } from "./outlook";
 import { Shelves } from "./shelves";
 import { dayName, heard } from "./saying";
-import { barred, kept as lasting, MICROSOFT, MOST, type Place as Microsoft, post, Tokens } from "./microsoft";
+import { barred, kept as lasting, lastingOf, MICROSOFT, MOST, type Place as Microsoft, post, Tokens } from "./microsoft";
 import { HEAD, Imap, MailError, Smtp, type Fetched, type Query } from "./wire";
 
 const PROVIDERS: Record<string, [imap: string, smtp: string]> = {
@@ -95,7 +96,12 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   constructor(private store: Store, private secrets: Secrets, private emit: (e: Event) => void, private options: { ca?: string; downloads?: string; outbox?: string; late?: number; idle?: number; release?: number; patience?: number; /** Writes down how long things took, never what they were about. */ note?: (line: string) => void; /** Where the calendars of an address are; for the tests. */ dav?: (email: string) => string | undefined; microsoft?: Microsoft } = {}) {
     this.tokens = new Tokens(options.microsoft ?? MICROSOFT, secrets);
     this.agenda = new Agenda(store, (o, r) => this.look(o, r), (o) => this.shelves.busy(o.as), () => this.emit({ event: "agenda" }));
-    this.shelves = new Shelves(store, secrets, () => this.agenda, { ca: options.ca, server: options.dav, zone: () => this.zone, password: (email) => this.password(this.account(email)) });
+    this.shelves = new Shelves(store, secrets, () => this.agenda, { ca: options.ca, server: options.dav, zone: () => this.zone, password: (email) => this.password(this.account(email)), outlook: (email) => new Outlook(this.tokens.place.graph, async (f) => {
+      const a = this.account(email);
+      // It signs in with a password by now, which opens nothing there.
+      if (!a.microsoft) throw new MailError(NO_CALENDARS, "refused");
+      return this.withToken(a, "calendar", f);
+    }), paint: (of, id, color) => { const k = `${of}#${id}`, l = this.looks; this.store.set("shelf", { ...l, [k]: { ...l[k], color } }); } });
     this.agent = new Agent(this, store, emit, () => this.service(), () => (this.demo ? demoAgent(store) : null));
     this.redeem();
     for (const { mail, ...at } of store.moves()) this.moving.set(mail, { ...at, tries: 0, rest: 0, waiting: 0, asked: [], last: {} });
@@ -121,15 +127,18 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   }
   private async password(a: AccountRow): Promise<string> {
     const p = await this.secrets.get(a.email);
-    if (!p) throw new MailError("No password is stored for this account", "login");
+    // The sign-in with Microsoft is kept in the same place, and is for nobody else.
+    if (!p || a.microsoft || lastingOf(p)) throw new MailError("No password is stored for this account", "login");
     return p;
   }
   /** Shows a token, and once more a fresh one when it is refused: it may have been called back before its time. */
-  private async withToken<T>(a: AccountRow, what: "mail" | "graph", use: (token: string) => Promise<T>): Promise<T> {
+  private async withToken<T>(a: AccountRow, what: "mail" | "graph" | "calendar", use: (token: string) => Promise<T>): Promise<T> {
+    // That the calendar is not allowed, or not any more, is no matter of the mailbox.
+    const wrong = what === "calendar" ? (e: unknown) => (e instanceof MailError && e.kind === "login" ? new MailError(CALENDAR_ASKS, "login") : e) : barred;
     try { return await use(await this.tokens.get(a.email, what)); }
     catch (e) {
-      if (!(e instanceof MailError) || e.kind !== "login" || e.message === SIGN_IN_AGAIN) throw barred(e);
-      return await use(await this.tokens.get(a.email, what, true)).catch((x) => { throw barred(x); });
+      if (!(e instanceof MailError) || e.kind !== "login" || e.message === SIGN_IN_AGAIN || e.message === CALENDAR_ASKS) throw wrong(e);
+      return await use(await this.tokens.get(a.email, what, true)).catch((x) => { throw wrong(x); });
     }
   }
   /** Runs `work` on the account's one connection, after everything asked of it before. */
@@ -441,15 +450,24 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   calendar({ from, to, quiet }: { from: number; to: number; quiet?: boolean }): Calendar {
     if (!quiet) this.shelves.glance();
     const mailOf = this.inviting;
-    const all = this.everyone().map((o) => ({ o, ...this.agenda.between(o, { from, to }, quiet, this.hidden(o)) }));
+    const writable = this.writable();
+    const all = this.everyone().map((o) => ({ o, ...this.agenda.between(o, { from, to }, quiet, this.hidden(o), writable.get(o.as)) }));
     const events = all.flatMap(({ o, events }) => events.map((h): Dated => { const mail = h.uid ? mailOf(h) : undefined; return { ...h, account: o.account, of: o.as, ...(mail ? { mail } : {}) }; }));
     // The same event in two calendars is one: the one that can be answered.
     const best = new Map<string, Dated>(), key = (e: Dated) => `${e.uid || e.id}|${JSON.stringify(e.when)}`;
-    for (const e of events) { const b = best.get(key(e)); if (!b || (!b.may && e.may)) best.set(key(e), e); }
+    for (const e of events) { const b = best.get(key(e)); if (!b || (!b.may && (e.may || (!b.revision && e.revision)))) best.set(key(e), e); }
     return {
       events: events.filter((e) => best.get(key(e)) === e),
       sure: all.every((x) => x.sure), at: !all.length || all.some((x) => x.at === null) ? null : Math.min(...all.map((x) => x.at!)), asking: all.some((x) => x.asking),
     };
+  }
+  /** The calendars whose events can be changed, by their account. */
+  private writable() { return new Map(this.shelves.sources().filter((s) => s.kind !== "web").map((s) => [s.id, new Set(s.shelves.filter((c) => c.may).map((c) => c.id))])); }
+  near({ of, id }: { of: string; id: string }): Near {
+    const o = this.everyone().find((x) => x.as === of);
+    if (!o) return { events: [], past: false };
+    const { events, past } = this.agenda.near(o, id, this.writable().get(of));
+    return { events: events.map((h) => ({ ...h, account: o.account, of })), past };
   }
   // An event in the person's own words
   get hasCalendar() { return this.everyone().length > 0; }
@@ -474,7 +492,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     });
     if (gave) this.store.set("shelf", looks);
     const wish = this.store.get("into", ""), into = colored.find((c) => c.may && `${c.of}#${c.id}` === wish) ?? colored.find((c) => c.may && !c.hidden) ?? colored.find((c) => c.may);
-    const homes = this.shelves.sources().filter((s) => s.kind === "dav").map((s) => { const page = this.shelves.page(s); return { of: s.id, whose: s.whose, ...(page ? { page } : {}) }; });
+    const homes = this.shelves.sources().filter((s) => s.kind !== "web").map((s) => { const page = this.shelves.page(s); return { of: s.id, whose: s.whose, ...(page ? { page } : {}), ...(s.kind === "ms" ? { microsoft: true as const } : {}) }; });
     return { list: colored.map((c) => ({ ...c, into: c === into })), offers: this.shelves.offers(this.store.accounts()), homes, undone: this.undone };
   }
   async addCalendar(p: Parameters<Api["addCalendar"]>[0]) {
@@ -482,19 +500,63 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     let s;
     if (this.demo) s = this.shelves.addSample(p.url ? { kind: "web", whose: "calendar.example.org", shelves: [{ id: "", name: p.name?.trim() || "Holidays", may: false }] } : { kind: "dav", ...(box ? { account: box.email } : {}), whose: box?.email ?? p.user ?? "", shelves: [{ id: "personal", name: "Personal", color: "#0a84ff", may: true }, { id: "family", name: "Family", color: "#34c759", may: true }] }, sampleShelf(!!p.url, box?.email));
     else if (p.url) s = await this.shelves.addPublished({ url: p.url, name: p.name });
-    else if (box) { if (box.microsoft) throw new MailError(NO_CALENDARS, "refused"); s = await this.shelves.addAccount({ account: box, user: box.email, password: await this.password(box), name: box.name, server: p.server }); }
+    else if (p.microsoft && !box?.microsoft) throw new MailError(NO_CALENDARS, "refused");
+    else if (box?.microsoft) s = await this.addOutlook(box, p.microsoft);
+    else if (box) s = await this.shelves.addAccount({ account: box, user: box.email, password: await this.password(box), name: box.name, server: p.server });
     else if (p.user && p.password) s = await this.shelves.addAccount({ user: p.user, password: p.password, server: p.server, name: p.name?.trim() || p.user });
     else throw new Error("Give email, user and password, or url");
-    if (s.kind === "dav") this.agenda.poll({ account: s.account ?? "", as: s.id });
+    if (s.kind !== "web") this.agenda.poll({ account: s.account ?? "", as: s.id });
     this.emit({ event: "calendars" });
     this.emit({ event: "agenda" });
     return { of: s.id, names: s.shelves.map((x) => x.name) };
+  }
+  /** `given`: the sign-in with which the person has just allowed the calendar. The one the mail goes on with is only replaced when this one opens it. */
+  private async addOutlook(box: AccountRow, given?: { user: string; refresh: string; personal?: boolean }) {
+    if (!given) return this.shelves.addOutlook(box);
+    const user = given.user.trim().toLowerCase(), email = box.email;
+    if (user !== box.microsoft!.toLowerCase() && user !== email.toLowerCase()) throw new MailError(OTHER_ACCOUNT, "refused");
+    const token = await this.tokens.tried(given.refresh, "calendar"), refused = (e: unknown) => { throw e instanceof MailError && e.kind === "login" ? new MailError(CALENDAR_ASKS, "login") : e; };
+    return this.shelves.addOutlook(box, {
+      with: new Outlook(this.tokens.place.graph, (f) => f(token).catch(refused)),
+      keep: async () => {
+        await this.opens(box, given);
+        // Taken out of mailo meanwhile: then nothing of it is kept.
+        const here = () => this.store.accounts().some((a) => a.email === email && !!a.microsoft), gone = () => new MailError(NO_CALENDARS, "refused");
+        if (!here()) throw gone();
+        const before = await this.secrets.get(email);
+        try { await this.secrets.set(email, lasting(given.refresh)); }
+        catch (e) { if (before && here()) await this.secrets.set(email, before).catch(() => {}); throw e; }
+        if (!here()) { await this.secrets.delete(email); throw gone(); }
+        // It is good for the mail as well, which may have been waiting for a new one.
+        this.tokens.forget(email);
+        this.barredAt.delete(email);
+        this.watches.get(email)?.rest?.();
+      },
+    });
+  }
+  /** Whether a sign-in opens this very mailbox: the same address can be that of two accounts, one of work and one of the person's own. */
+  private async opens(box: AccountRow, given: { refresh: string; personal?: boolean }) {
+    const { smtp, smtpWork } = this.tokens.place;
+    if (given.personal !== undefined && smtp.host !== smtpWork.host && given.personal !== (box.smtp.host === smtp.host)) throw new MailError(OTHER_ACCOUNT, "refused");
+    for (let tries = 0; ; tries++) {
+      const token = await this.tokens.tried(given.refresh, "mail");
+      try { (await Imap.loginAny({ ...box.imap, ca: this.options.ca }, box.microsoft!, { token }, this.options.ca ? 150 : 4000)).close(); return; }
+      catch (e) {
+        if (!(e instanceof MailError) || e.kind !== "login") throw e;
+        // Microsoft now and then turns away a good one.
+        if (!tries) continue;
+        // Where the mail comes in with the old one, the mailbox itself is not closed.
+        const shut = barred(e) as MailError;
+        throw shut.message === IMAP_OFF && !this.watches.get(box.email)?.imap?.open ? shut : new MailError(OTHER_ACCOUNT, "refused");
+      }
+    }
   }
   async makeCalendar({ of, name, color }: Parameters<Api["makeCalendar"]>[0]) {
     const called = name.replace(/\s+/g, " ").trim().slice(0, 100);
     if (!called) throw new Error("A calendar needs a name");
     if (color !== undefined && !/^#[\da-f]{6}$/i.test(color)) throw new Error("A color looks like #34c759");
-    if (this.calendars().list.some((c) => c.of === of && c.name.toLowerCase() === called.toLowerCase())) throw new MailError(CALENDAR_HERE, "refused");
+    // One whose making got no answer may be here by now: asked for again, that is the one.
+    if (!this.shelves.unheard(of, called) && this.calendars().list.some((c) => c.of === of && c.name.toLowerCase() === called.toLowerCase())) throw new MailError(CALENDAR_HERE, "refused");
     await this.shelves.make(of, called, color);
     this.emit({ event: "shelved", ok: true, name: called });
     this.emit({ event: "calendars" });
@@ -520,8 +582,9 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     return null;
   }
   private get zone() { return this.store.get<string>("zone", "") || Intl.DateTimeFormat().resolvedOptions().timeZone; }
-  async planEvent({ text, quick, slot, hold }: Parameters<Api["planEvent"]>[0]): Promise<Planned | null> {
+  async planEvent({ text, quick, slot, hold, whole }: Parameters<Api["planEvent"]>[0]): Promise<Planned | null> {
     const c = this.calendarOf, o = this.everyone().find((x) => x.as === c?.of), said = text.trim().slice(0, 1000);
+    if (whole) slot = { start: new Date(`${whole.day}T00:00`).getTime(), end: new Date(`${whole.until}T00:00`).getTime() };
     if (!said && !slot) return null;
     const h = heard(said, new Date(), slot), emails = (said.match(ADDRESS) ?? []).map((x) => x.toLowerCase());
     let p: { title: string; when: Made["when"]; where: string; people: { name: string; email: string }[] } | null = h && { title: h.rest.replace(new RegExp(`(?:邀请|和|跟|与|\\b(?:invite|with|and)\\b)?\\s*${ADDRESS.source}`, "giu"), "").trim() || said, when: h.when, where: "", people: emails.map((email) => ({ name: "", email })) };
@@ -532,7 +595,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       catch (e) { if (!p) throw e; }
     }
     if (!p) return null;
-    if (slot && hold) p = { ...p, when: slot };
+    if (whole || (slot && hold)) p = { ...p, when: whole ?? slot! };
     // What looks like an address and is none that mail can go to is shown as not understood, never as the part of it that is one.
     const people: Address[] = [], unclear: Planned["unclear"] = [...new Set(said.replace(ADDRESS, " ").match(/[^\s,;，；、。<>（）]+@[^\s,;，；、。<>（）]*\.[^\s,;，；、。<>（）]+/gu) ?? [])].map((name) => ({ name, maybe: [] }));
     for (const { name, email } of p.people) {
@@ -546,7 +609,22 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     const once = people.filter((x, i) => people.findIndex((y) => y.email === x.email) === i);
     return { of: o?.as ?? "", calendar: c?.id ?? "", title: p.title, when: p.when, where: p.where, people: once, unclear, clash: this.wouldMeet(p.when), past: "day" in p.when ? p.when.until <= dayName(new Date()) : p.when.end <= Date.now() };
   }
-  async createEvent({ of, calendar, undone, ...m }: Parameters<Api["createEvent"]>[0]) {
+  async changeEvent(p: Parameters<Api["changeEvent"]>[0]) {
+    const o = this.shelves.owners().find((x) => x.as === p.of);
+    if (!o || !p.calendar || this.hidden(o).has(p.calendar)) throw new MailError(CHANGED, "refused");
+    if ("edit" in p) {
+      const { title, where, when } = p.edit;
+      const valid = (d: string) => /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
+      const sound = "day" in when ? valid(when.day) && valid(when.until) && when.day < when.until
+        : Number.isSafeInteger(when.start) && Number.isSafeInteger(when.end) && when.start >= -8.64e15 && when.end <= 8.64e15 && when.start <= when.end;
+      if (!title.trim() || title.length > 300 || where.length > 300 || !sound) throw new Error("An event needs a title, a beginning and an end");
+      const time = "day" in when ? { day: when.day, until: when.until } : { start: when.start, end: when.end };
+      await this.shelves.change(p, { title: title.replace(/\s+/g, " ").trim(), where: where.replace(/\s+/g, " ").trim(), when: time });
+    } else if (p.remove === true) await this.shelves.change(p, null);
+    else throw new Error("No change was given");
+    return null;
+  }
+  async createEvent({ of, calendar, undone, from, ...m }: Parameters<Api["createEvent"]>[0]) {
     const o = this.everyone().find((x) => x.as === of), title = m.title.replace(/\s+/g, " ").trim().slice(0, 300);
     if (!o) throw new Error("No calendar is connected");
     const sound = "day" in m.when ? /^\d{4}-\d\d-\d\d$/.test(m.when.day) && /^\d{4}-\d\d-\d\d$/.test(m.when.until) && m.when.day < m.when.until : m.when.start < m.when.end;
@@ -560,24 +638,26 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     if (undone) this.store.set("undone", this.undone.map((x) => (x.id === undone ? { ...x, made: { ...made, of, calendar } } : x)));
     // Only once it is there is it offered no more.
     const settled = () => this.forgetMade((x, id) => id === undone || (x.of === of && (x.calendar || "") === (calendar || "") && wishOf(x) === wishOf(made)));
+    const put = (id: string) => { if (from) { this.store.set("eventsPut", [...this.put.filter((x) => x.key !== from.key), { key: from.key, of, id, made: { title, when: made.when, where: made.where } }].slice(-1000)); this.emit({ event: "changed" }); } };
     try {
       const into = this.shelves.source(of)!.shelves, shelf = into.find((x) => x.id === calendar) ?? (calendar ? undefined : into.find((x) => x.may));
       // Pressed twice.
       const same = `${of}|${shelf?.id}|${wishOf(made)}`;
       const going = this.placing.get(same);
-      if (going) { await going; return null; }
+      if (going) { put((await going).id); return null; }
       const now = this.shelves.create(of, shelf?.id ?? "", made, settled);
       this.placing.set(same, now);
       // One that failed can be tried again at once.
-      try { await now; } catch (e) { this.placing.delete(same); throw e; }
+      const { id } = await now.catch((e) => { this.placing.delete(same); throw e; });
       setTimeout(() => this.placing.delete(same), 1000).unref?.();
       settled();
       this.emit({ event: "created", ok: true, made: { ...made, of, calendar: shelf!.id } });
+      put(id);
     } finally { if (undone) this.claimed.delete(undone); }
     return null;
   }
   private claimed = new Set<string>();
-  private placing = new Map<string, Promise<unknown>>();
+  private placing = new Map<string, Promise<Happening>>();
   /** Events that did not get into a calendar: kept until the person has tried again or let them go. */
   private get undone() { return this.store.get<Undone[]>("undone", []); }
   private forgetMade(is: (m: Undone["made"], id: string) => boolean) { const l = this.undone, left = l.filter((x) => !is(x.made, x.id)); if (left.length < l.length) { this.store.set("undone", left); this.emit({ event: "calendars" }); } }
@@ -859,7 +939,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   private async readOne(s: ai.Service, m: Row, words = false) {
     const language = this.store.language;
     try {
-      const { labels, star, ...d } = await ai.digest(s, { from: `${m.sender} <${m.email}>`, to: (JSON.parse(m.to_json) as { email: string }[]).map((t) => t.email).slice(0, 10).join(", "), subject: m.subject, date: m.date, text: m.text, verified: m.verified === null ? null : !!m.verified, ...(m.invite && this.everyone().some((o) => !!meOf(o) && m.invite!.toLowerCase().includes(`"${meOf(o)}"`)) ? { invitation: true as const } : {}) }, { rules: this.store.rules, labels: this.store.taught(), language, known: { notes: this.notes, habits: this.store.habits(m.email) } });
+      const { labels, star, ...d } = await ai.digest(s, { from: `${m.sender} <${m.email}>`, to: (JSON.parse(m.to_json) as { email: string }[]).map((t) => t.email).slice(0, 10).join(", "), subject: m.subject, date: m.date, text: m.text, verified: m.verified === null ? null : !!m.verified, ...(m.invite && this.everyone().some((o) => !!meOf(o) && m.invite!.toLowerCase().includes(`"${meOf(o)}"`)) ? { invitation: true as const } : {}) }, { rules: this.store.rules, labels: this.store.taught(), language, zone: this.zone, events: !m.invite, known: { notes: this.notes, habits: this.store.habits(m.email) } });
       this.restFor = 5 * 60_000;
       if (words) { this.store.reword(m.id, language, d); return; }
       this.store.saveDigest(m.id, language, d);
@@ -867,7 +947,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       if (star && !m.starred && m.unread && this.store.mail(m.id)) { this.store.set("starred", [...this.store.get<number[]>("starred", []), m.id].slice(-200)); this.act({ ids: [m.id], action: "star" }, false); }
     } catch (e) {
       // One mail the model will not read is left without a summary; a service that fails is left alone for a while.
-      if (e instanceof ai.AiError && (e.code === "long" || (!e.status && /stopped early|not valid JSON|no summary/.test(e.message)))) this.refused.add(m.id);
+      if (balks(e)) this.refused.add(m.id);
       else if (Date.now() >= this.pause) { this.rest(); this.emit({ event: "error", message: `AI: ${(e as Error).message}` }); }
     }
   }
@@ -998,7 +1078,11 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       await (was && before ? this.secrets.set(email, before) : this.secrets.delete(email));
       throw e;
     }
-    return this.settle(email, name, a);
+    if (was && !was.microsoft && before) await this.shelves.keepPassword(email, before).catch(() => {});
+    this.settle(email, name, a);
+    // What this sign-in opens again besides the mail need not wait any longer.
+    for (const o of this.shelves.owners(email)) this.agenda.wake(o);
+    return null;
   }
   /** Keeps an account that let mailo in, and begins with it. */
   private settle(email: string, name: string, how: Pick<AccountRow, "imap" | "smtp" | "microsoft">) {
@@ -1018,8 +1102,11 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     this.links.get(email)?.imap?.close();
     this.links.delete(email);
     this.dropFinder(email);
-    for (const o of this.shelves.owners(email)) await this.removeCalendar({ of: o.as });
+    const calendars = async () => { for (const o of this.shelves.owners(email)) await this.removeCalendar({ of: o.as }); };
+    await calendars();
     this.store.removeAccount(email);
+    // One that was being added just then.
+    await calendars();
     for (const [k] of this.tries(email)) this.store.drop(`trying:${k}`);
     for (const [id, p] of this.moving) if (p.account === email) this.moving.delete(id);
     this.tokens.forget(email);
@@ -1567,7 +1654,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     }, this.options.release ?? 60_000).unref?.();
   }
 
-  todos() { return this.store.todos(); }
+  todos({ all }: { all?: boolean } = {}) { return this.store.todos(all); }
   addTodo({ text, due, at }: Parameters<Api["addTodo"]>[0]) {
     if (at && !(at.start < at.end)) throw new Error("It ends before it begins");
     const id = text.trim() ? this.store.addTodo(text.trim(), due ?? null, null) : null;
@@ -1578,7 +1665,13 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   setTodo({ id, done, due, at }: Parameters<Api["setTodo"]>[0]) {
     if (at && !(at.start < at.end)) throw new Error("It ends before it begins");
     if (done === false && this.store.rival(id)) { this.emit({ event: "changed" }); throw new Error(TWICE); }
-    if (done !== undefined) this.store.db.query("UPDATE todos SET done = ? WHERE id = ?").run(+done, id);
+    if (done !== undefined) {
+      const [t] = this.store.todoRows([id]);
+      // Taking it off was a slip: nothing is to be learnt from that.
+      if (t?.done === 2) this.slips.get(id)?.();
+      this.slips.delete(id);
+      this.store.db.query("UPDATE todos SET done = ? WHERE id = ?").run(+done, id);
+    }
     if (due !== undefined) {
       const [t] = this.store.todoRows([id]);
       if (t?.mail && t.due !== due) this.store.habit("due", t.mail, `${t.text}: ${t.due ?? "none"} → ${due ?? "none"}`);
@@ -1596,7 +1689,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
       if (open) return { ...open, old: true };
       const had = db.query<{ id: number; text: string; due: string | null; done: number }, [string]>("SELECT id, text, due, done FROM todos WHERE source = ?").get(`mail:${id}`);
       if (had) {
-        if (had.done) { db.query("UPDATE todos SET done = 0 WHERE id = ?").run(had.id); this.store.habit("todo", id, had.text, "drop"); this.emit({ event: "changed" }); }
+        if (had.done) { this.slips.delete(had.id); db.query("UPDATE todos SET done = 0 WHERE id = ?").run(had.id); this.store.habit("todo", id, had.text, "drop"); this.emit({ event: "changed" }); }
         return { id: had.id, text: had.text, due: had.due, old: !had.done };
       }
       const t = this.demo ? { todo: this.store.digest(id)?.subject || m.subject, due: null }
@@ -1615,10 +1708,13 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     if (!p) this.making.set(id, (p = run().finally(() => this.making.delete(id))));
     return p;
   }
+  /** What taking off a to-do taught, to be taken back with it. */
+  private slips = new Map<number, () => void>();
   removeTodo({ id }: { id: number }) {
     const [t] = this.store.todoRows([id]);
+    if (t && t.done < 2) this.slips.delete(id);
     // What is finished and put away was a good to-do.
-    if (t?.mail && !t.done) this.store.habit("drop", t.mail, t.text, "todo");
+    if (t?.mail && !t.done) this.slips.set(id, this.store.slip(t.mail, () => this.store.habit("drop", t.mail!, t.text, "todo")));
     this.store.db.query("UPDATE todos SET done = 2 WHERE id = ?").run(id);
     this.emit({ event: "changed" });
     return null;
@@ -1655,7 +1751,7 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
   setMemory({ on, notes, forget }: Parameters<Api["setMemory"]>[0]) {
     if (on !== undefined) this.store.set("learning", on);
     if (notes) this.store.note(notes);
-    if (forget) { this.store.db.query("DELETE FROM habits").run(); for (const k of ["notes", "said", "forgotten"]) this.store.set(k, []); this.store.db.query("UPDATE mail_labels SET at = 0").run(); }
+    if (forget) { this.slips.clear(); this.store.db.query("DELETE FROM habits").run(); for (const k of ["notes", "said", "forgotten"]) this.store.set(k, []); this.store.db.query("UPDATE mail_labels SET at = 0").run(); }
     this.emit({ event: "state" });
     return null;
   }
@@ -1894,6 +1990,83 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
     this.emit({ event: "changed" });
     return null;
   }
+  /** The events of a mail, each with a key of the mail's own name and the day as the mail says it: that holds for a copy in another mailbox, and for a new summary that gives another hour or was read in another zone. Several of one day are told apart by their hour, and then by their order. */
+  private settles(m: Row): (Settled & { key: string })[] {
+    const all = (!m.invite && this.store.digest(m.id)?.events) || [], said = all.map((e) => e.said ?? ("day" in e.when ? e.when.day : new Date(onWall(this.zone, e.when.start)).toISOString().slice(0, 16))), day = (x: string) => x.slice(0, 10);
+    return all.map((e, i) => ({ ...e, key: `${m.msgid || m.id}|${said.filter((x) => day(x) === day(said[i])).length > 1 ? `${said[i]}|${said.slice(0, i).filter((x) => x === said[i]).length}` : day(said[i])}` }));
+  }
+  /** Those still to come, also the ones let go (`gone`). `n`: its number in the mail, which stays when another one is let go. */
+  found({ id }: { id: number }): (Offered & { n: number; gone: boolean })[] {
+    const m = this.store.mail(id), now = Date.now(), gone = new Set(this.store.get<string[]>("eventsGone", [])), put = this.put;
+    return (m ? this.settles(m) : []).flatMap(({ said: _, ...e }, i) => {
+      const p = put.find((x) => x.key === e.key);
+      return ("day" in e.when ? e.when.until <= new Date(onWall(this.zone, now)).toISOString().slice(0, 10) : e.when.end <= now) ? [] : [{ ...e, there: this.hasEvent(e) || (!!p && this.keeps(p)), n: i + 1, gone: gone.has(e.key) }];
+    });
+  }
+  offered(p: { id: number }): Offered[] { return this.found(p).flatMap(({ n: _, gone, ...e }) => (gone ? [] : [e])); }
+  /** The events that were put into a calendar from a mail, and as what. */
+  private get put() { return this.store.get<{ key: string; of: string; id: string; made: Settled }[]>("eventsPut", []); }
+  /** Whether it is still there or on its way, whatever it is called by now. It may have been refused later, or deleted. */
+  private keeps({ of, id, made }: { of: string; id: string; made: Settled }) {
+    const o = this.everyone().find((x) => x.as === of), h = o && this.agenda.event(o, id);
+    return !!o && (h ? !h.off : this.hasEvent(made));
+  }
+  /** Whether a calendar has it, a hidden one too: the same beginning, and a name or place that agrees. What merely lies at that hour is another one. */
+  private hasEvent(e: Settled) {
+    const from = "day" in e.when ? inZone(this.zone, Date.parse(`${e.when.day}T00:00Z`)) : e.when.start, to = from + ("day" in e.when ? DAY : 60_000);
+    return this.everyone().flatMap((o) => this.agenda.between(o, { from, to }, true).events).some((x) => !x.off && sameEvent(x, e));
+  }
+  letGo({ id, key, back }: { id: number; key: string; back?: boolean }) {
+    const m = this.need(id);
+    if (!this.settles(m).some((e) => e.key === key)) return null;
+    const rest = this.store.get<string[]>("eventsGone", []).filter((x) => x !== key);
+    this.store.set("eventsGone", back ? rest : [...rest, key].slice(-1000));
+    this.emit({ event: "changed" });
+    return null;
+  }
+  /** The mails that were summarized before mailo looked for events. */
+  unlooked(past: Past) { return this.store.recent(past, ["inbox"]).filter((m) => { const d = this.store.digest(m.id); return d && d.events === undefined; }); }
+  private finding: Promise<unknown> = Promise.resolve();
+  /** One look after the other: asked for twice, no mail is read twice. */
+  findEvents(past: Past): Promise<null> {
+    const now = this.finding.then(() => this.lookFor(past));
+    this.finding = now.catch(() => {});
+    return now;
+  }
+  private async lookFor(past: Past) {
+    const s = await this.needService(), language = this.store.language, zone = this.zone, rows = this.unlooked(past);
+    let looked = 0, hits = 0;
+    this.reading += rows.length;
+    this.emit({ event: "state" });
+    try {
+      for (let i = 0; i < rows.length; i += 10) {
+        // An old mail may bring an invitation that was never noted.
+        for (const m of rows.slice(i, i + 10)) if (m.invite === null && maybe(JSON.parse(m.attachments))) await this.invite(m).catch(() => {});
+        const part = rows.slice(i, i + 10).flatMap((m) => this.store.mail(m.id) ?? []), ask = part.filter((m) => !m.invite && m.verified !== 0);
+        const found = await this.occasions(s, ask.map((m) => ({ id: m.id, from: `${m.sender} <${m.email}>`, subject: m.subject, sent: ai.sent(m.date, zone), text: m.text.slice(0, 4000) })), { language, zone });
+        // Removed meanwhile, or the language is another one now.
+        if (this.closed || language !== this.store.language) return null;
+        for (const m of part) { const events = ask.includes(m) ? found.get(m.id) : []; if (events && this.store.mail(m.id)) { this.store.judge(m.id, language, { events }); hits += +!!events.length; } }
+        const n = Math.min(10, rows.length - i);
+        looked += n;
+        this.reading = Math.max(0, this.reading - n);
+        this.emit({ event: "changed" });
+      }
+      this.emit({ event: "ran", found: "events", looked, hits });
+    } finally { this.reading = Math.max(0, this.reading - (rows.length - looked)); this.emit({ event: "state" }); }
+    return null;
+  }
+  /** One mail the model will not read does not keep the others from being read: it has none. */
+  private async occasions(s: ai.Service, mails: Parameters<typeof ai.occasions>[1], o: { language: Language; zone: string }): Promise<Map<number, Settled[]>> {
+    if (!mails.length) return new Map();
+    try { return await ai.occasions(s, mails, o); }
+    catch (e) {
+      if (!balks(e)) throw e;
+      if (mails.length === 1) return new Map([[mails[0].id, []]]);
+      const half = mails.length >> 1;
+      return new Map([...await this.occasions(s, mails.slice(0, half), o), ...await this.occasions(s, mails.slice(half), o)]);
+    }
+  }
   async setIdeas({ past, now }: Parameters<Api["setIdeas"]>[0]) {
     this.allowed++;
     this.store.set("ideaPast", past);
@@ -1948,6 +2121,8 @@ export class Engine implements Async<Omit<Api, "server" | "tryServer" | "useServ
 }
 
 type Trying = { messageId: string; account: string; at: number; /** What it was, to tell another version from it. */ key: string; draft?: { id: number; updated?: number }; /** The mail as it was sent. */ whole?: Draft };
+/** Whether the model fails at this very mail, not the service at all. */
+const balks = (e: unknown) => e instanceof ai.AiError && (e.code === "long" || (!e.status && /stopped early|not valid JSON|no summary|no events/.test(e.message)));
 
 /** Where a mail names a picture on the web: an image, a background, or a style. */
 const PICTURE = /((?:<img\b[^>]*?\ssrc|<(?:table|td|th|tr|body|div)\b[^>]*?\sbackground)\s*=\s*|url\(\s*)(["']|&quot;|)(https?:[^"'\s>)]+?)(?=["'\s>)]|&quot;)/gi;

@@ -155,6 +155,8 @@ error.calendar_gone: { en: "This calendar is not here any more. Choose another o
 error.changed: { en: "The event was changed in the meantime. Look at it again, then answer.", zh: 这个日程刚刚改过，请看一下新的内容再答复。 }
 error.dealt_with: { en: "This one has been dealt with already.", zh: 这条已经处理过了。 }
 error.not_made_here: { en: "This account does not let programs make calendars.", zh: 这个账号不让程序新建日历。 }
+error.calendar_asks: { en: "Microsoft wants you to allow the calendar first. On the calendar page: Add calendar for a new one, its name for one that is there.", zh: "微软要你先允许 mailo 使用日历。到日历页：还没加的点“添加日历”，已有的点它的名字。" }
+error.other_account: { en: "You signed in with another Microsoft account. Sign in with the one of this mailbox.", zh: "你登录的是另一个微软账号，请用这个邮箱的账号登录。" }
 welcome: { en: Add your mail account, zh: 添加你的邮箱 }
 other_mail: { en: Other, zh: 其他邮箱 }
 qq_mail: { en: QQ Mail, zh: QQ 邮箱 }
@@ -342,6 +344,7 @@ did_read_file: { en: "Opened the attachment", zh: 看附件 }
 did_change_mail: { en: "Changed mail", zh: 整理邮件 }
 did_see_calendar: { en: "Looked at the calendar", zh: 看日历 }
 did_add_event: { en: "Prepared an event", zh: 准备日程 }
+did_change_event: { en: "Prepared a calendar change", zh: 准备修改日程 }
 did_answer_invitation: { en: "Prepared an answer", zh: 准备答复邀请 }
 did_change_calendars: { en: "Changed the calendars", zh: 改日历 }
 did_list_todos: { en: "Looked at the to-dos", zh: 看待办 }
@@ -381,6 +384,8 @@ yes_unstar: { en: "Unstar %{n}", zh: "%{n} 封取消星标" }
 yes_label: { en: "Label %{n}", zh: "给 %{n} 封打标签" }
 yes_unlabel: { en: "Unlabel %{n}", zh: "去掉 %{n} 封的标签" }
 yes_todos: { en: "Change %{n}", zh: "改这 %{n} 条" }
+yes_event_edit: { en: "Save changes", zh: "保存修改" }
+yes_event_delete: { en: "Delete event", zh: "删除日程" }
 yes_event: { en: "Add to calendar", zh: "加到日历" }
 yes_invite: { en: "Send invitations", zh: "发出邀请" }
 yes_calendar_add: { en: "Add calendar", zh: "添加日历" }
@@ -522,6 +527,15 @@ calendar_invite: { en: Invite, zh: 邀请 }
 calendar_who: { en: "Who is “%{n}”?", zh: "“%{n}”是谁？" }
 calendar_nobody: { en: "No address known for “%{n}”. Type it above to send an invitation.", zh: "通讯录里没有“%{n}”。要发邀请就在上面填地址" }
 calendar_add: { en: Add to calendar, zh: 加到日历 }
+settles_edit: { en: Edit, zh: 改一下 }
+settles_there: { en: In your calendar, zh: 已在日历里 }
+settles_going: { en: Adding…, zh: 正在加到日历… }
+settles_drop: { en: "Don't suggest this", zh: 不要这条 }
+settles_gone: { en: "Not suggested any more: %{t}", zh: "不再提示：%{t}" }
+settles_past: { en: "Look for events in older mail", zh: 从旧邮件里找日程 }
+settles_past_note: { en: "New mail is looked at as it is summarized. Here you choose which older mail is looked at, once. What is found stands above the mail; nothing goes into your calendar by itself.", zh: "新邮件在写总结时就会顺便看。这里选要补看哪些旧邮件，只看一次。找到的会显示在那封信上方，不会自己加进日历。" }
+settles_find: { en: Look for events, zh: 开始找 }
+ran_events: { en: "Went through %{n} messages, %{hits} have an event", zh: "看了 %{n} 封，%{hits} 封里有日程" }
 calendar_send: { en: Send invitations, zh: 发出邀请 }
 calendar_into: { en: "Into the calendar “%{a}”", zh: "加到日历“%{a}”" }
 calendar_todo: { en: New to-do, zh: 新待办 }
@@ -533,6 +547,11 @@ calendar_hint_due: { en: "Work on the paper tomorrow at 3pm", zh: "明天下午�
 calendar_from: { en: From, zh: 开始 }
 calendar_to: { en: Until, zh: 结束 }
 calendar_hour: { en: Time, zh: 几点 }
+event_name: { en: Title, zh: 标题 }
+event_delete_confirm: { en: "Delete this event from the calendar?", zh: "从日历中删除这条日程？" }
+event_notice: { en: "Your calendar may notify guests.", zh: "日历可能会通知受邀人。" }
+event_saved: { en: "Saved “%{t}”", zh: "已保存“%{t}”" }
+event_deleted: { en: "Deleted “%{t}”", zh: "已删除“%{t}”" }
 calendar_where: { en: Where, zh: 地点 }
 calendar_back: { en: Back, zh: 返回 }
 calendar_todo_from: { en: "From a mail by %{who}", zh: "来自 %{who} 的邮件" }
@@ -600,7 +619,11 @@ shelf_add_title: { en: Add a calendar, zh: 添加日历 }
 shelf_way_box: { en: My mailboxes, zh: 我的邮箱 }
 shelf_way_web: { en: Address, zh: 网址订阅 }
 shelf_way_other: { en: Account, zh: 其他账号 }
-shelf_box_hint: { en: "No new sign-in: mailo uses the password it has for the mail.", zh: "不用重新登录，直接用收信的那个密码。" }
+shelf_box_hint: { en: "mailo uses the sign-in it has for the mail.", zh: "直接用收信的登录信息。" }
+shelf_box_microsoft: { en: "For Outlook, Microsoft asks once for permission, in the browser.", zh: "Outlook 的日历要先在浏览器里允许一次。" }
+shelf_asks: { en: "Microsoft no longer lets mailo use this calendar. Allow it again in the browser.", zh: "微软不再让 mailo 使用这个日历，请到浏览器里再允许一次。" }
+shelf_allow: { en: "Allow…", zh: "去允许…" }
+shelf_allowed: { en: "Allowed. The calendar is being read again.", zh: "已允许，正在重新读取日历。" }
 shelf_do_add: { en: Add, zh: 添加 }
 shelf_subscribe: { en: Subscribe, zh: 订阅 }
 shelf_web_hint: { en: "For holidays, timetables, sports. In Google Calendar the address is under Settings, “Secret address in iCal format”. It can only be looked at.", zh: "适合节假日、课表、赛程。Google 日历的地址在日历设置的“iCal 格式的私密地址”里。只能看，不能改。" }
@@ -619,6 +642,9 @@ shelf_show: { en: Show, zh: 显示 }
 shelf_hide: { en: Hide, zh: 隐藏 }
 shelf_only: { en: Show only this one, zh: 只看这个 }
 shelf_edit: { en: "Name and color…", zh: "名称和颜色…" }
+shelf_next: { en: Next events, zh: 接下来的日程 }
+shelf_past: { en: "Nothing ahead yet. Last events", zh: 接下来还没有日程，最近的是 }
+shelf_nothing: { en: No events found in it, zh: 这个日历里还没有日程 }
 shelf_shown: { en: Shown, zh: 显示 }
 shelf_into: { en: New events go here, zh: 新日程放这里 }
 shelf_choose: { en: "Choose a calendar", zh: 选一个日历 }
@@ -636,3 +662,47 @@ shelf_remove_sure: { en: "Takes the %{n} calendars of %{a} out of mailo. Nothing
 shelf_unsubscribe_sure: { en: "To have it back, its address is needed again.", zh: "以后想要回来，要重新填一次网址。" }
 shelf_remove_yes: { en: Remove, zh: 移除 }
 list_comma: { en: ", ", zh: "、" }
+remind_title: { en: Calendar reminders, zh: 日程提醒 }
+remind_note: { en: "Choose one or more times. Reminders only appear on this computer while mailo is running.", zh: "可选多个时间。仅在这台电脑上提醒，完全退出 mailo 后不提醒。" }
+remind_timed: { en: Before the event, zh: 提前提醒 }
+remind_days: { en: All-day events, zh: 全天日程 }
+remind_off: { en: "Off", zh: 不提醒 }
+remind_start: { en: At start, zh: 开始时 }
+remind_min: { en: "%{n} min", zh: "%{n} 分钟" }
+remind_hour: { en: 1 hour, zh: 1 小时 }
+remind_today: { en: "Same day at 9 am", zh: "当天 9:00" }
+remind_before: { en: "Day before at 9 am", zh: "前一天 9:00" }
+remind_reset: { en: Use default, zh: 恢复默认 }
+remind_follow: { en: Default, zh: 跟随默认 }
+remind_later: { en: Remind me in 5 minutes, zh: 5 分钟后再提醒 }
+remind_cancel: { en: "Cancel reminder at %{at}", zh: "取消 %{at} 的提醒" }
+remind_in: { en: "Starts in %{n} min", zh: "还有 %{n} 分钟开始" }
+remind_now: { en: Starting now, zh: 现在开始 }
+did_change_reminders: { en: Changed calendar reminders, zh: 改了日程提醒 }
+update_menu: { en: "Check for Updates…", zh: 检查更新… }
+update_to: { en: "Update to %{v}…", zh: "更新到 %{v}…" }
+update_check: { en: Check for updates, zh: 检查更新 }
+update_looking: { en: "Checking…", zh: 正在检查… }
+update_latest: { en: This is the newest version, zh: 已是最新版 }
+update_there: { en: "%{v} is available", zh: "有新版 %{v}" }
+update_told: { en: "mailo %{v} is available", zh: "mailo 有新版 %{v}" }
+update_loading: { en: "Downloading, %{n}%", zh: "正在下载 %{n}%" }
+update_restarting: { en: "Opening the new version…", zh: 正在打开新版… }
+update_install: { en: Update and reopen, zh: 更新并重新打开 }
+update_page: { en: Open the download page, zh: 打开下载页 }
+update_note: { en: "Mail and settings stay as they are. Afterwards the system may ask once for the %{store} password.", zh: "邮件和设置都不动。更新后，系统可能会问一次%{store}密码。" }
+update_note_page: { en: "mailo may not replace itself where it is installed. Update it from the download page.", zh: "mailo 在现在的位置没有权限替换自己，请到下载页更新。" }
+update_wrong_check: { en: "The check did not work. Look at the network and try again.", zh: "没查成。请看看网络，再试一次。" }
+update_wrong_download: { en: "The download did not work. This version stays as it is. Try again.", zh: "没下载成，现在的版本不受影响。请再试一次。" }
+update_wrong_install: { en: "The new version could not be put in place. This one stays as it is.", zh: "没装上新版，现在的版本不受影响。" }
+update_wrong_changed: { en: "The newest version is now %{v}. Press the button above to install that one.", zh: "最新版现在是 %{v}。要装这一版，请点上面的按钮。" }
+update_again: { en: Check again, zh: 重新检查 }
+notice_more: { en: Show, zh: 看看 }
+did_update_app: { en: "Checked for a newer mailo", zh: 检查更新 }
+did_drop_event: { en: "Changed an event suggestion", zh: 改了日程提示 }
+did_find_events: { en: "Prepared to look for events", zh: 准备找日程 }
+plan_find_events: { en: "Look for events in %{n} older messages", zh: "从旧邮件里找日程，共 %{n} 封" }
+yes_find_events: { en: Look for events, zh: 开始找 }
+was_find_events: { en: "Started looking", zh: 已开始找 }
+yes_update: { en: Update and reopen, zh: 更新并重新打开 }
+was_update: { en: "Update started", zh: "已开始更新" }

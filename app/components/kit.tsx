@@ -69,7 +69,7 @@ export function Chip(props: { id: string; label: string; color?: string; count?:
   );
 }
 
-export function Tick(props: { id: string; on: boolean; label: string; onChange: (on: boolean) => void }) {
+export function Tick(props: { id: string; on: boolean; tinted?: boolean; label: string; onChange: (on: boolean) => void }) {
   return (
     <Checkbox
       testID={props.id}
@@ -78,7 +78,7 @@ export function Tick(props: { id: string; on: boolean; label: string; onChange: 
       onChange={({ checked }) => props.onChange(checked)}
       class="flex-row pt-px"
       indicatorClass="size-[18px] items-center justify-center rounded-[5px] border border-tertiary"
-      indicatorStyle={{ backgroundColor: props.on ? accent() : undefined, borderColor: props.on ? accent() : undefined }}
+      indicatorStyle={{ backgroundColor: props.on ? accent() : undefined, borderColor: props.on || props.tinted ? accent() : undefined }}
       indicator={<If when={props.on}><Image src={check} style={{ width: 14, height: 14, tintColor: "#ffffff" }} /></If>}
     />
   );

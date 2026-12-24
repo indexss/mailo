@@ -438,6 +438,11 @@ test("each page has its own rules and accounts, and past mail is judged again on
   expect((await engine.state()).settings.views.triage).toEqual([]);
   engine.setColor({ email: account.email, color: "#123456" });
   expect((await engine.state()).accounts[0].color).toBe("#123456");
+  // The mail itself shows its to-do whatever the page of to-dos is set to.
+  store.saveAccount({ email: "other@example.com", name: "Other", kind: "demo", imap: { host: "", port: 0 }, smtp: { host: "", port: 0 } });
+  engine.setView({ desk: "todos", accounts: ["other@example.com"] });
+  expect(engine.todos().map((t) => t.account)).toEqual([null]);
+  expect(engine.todos({ all: true }).map((t) => t.account).sort()).toEqual([account.email, null]);
 });
 
 test("a mail is translated once, in its own layout", async () => {

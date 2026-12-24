@@ -1,5 +1,6 @@
 // The events of all calendars that were added, as far as they are known here. Their servers are always right: what is kept here is only a copy of
 // what they last said. Nothing a mail says changes it.
+import { createHash } from "node:crypto";
 import { plainUid } from "./invite";
 import type { Store } from "./store";
 import type { Dated, Day, Happening, Invite, Made } from "./types";
@@ -9,7 +10,7 @@ export type Owner = { account: string; as: string; me?: string | null };
 export type Range = { from: number; to: number };
 type Span = Range & { /** When it was asked for, and when it came. */ asked: number; at: number; /** Every calendar was there, with all its events. */ whole: boolean };
 type Kept = { spans: Span[]; };
-type Own = { at: number; event: string; calendar?: string; answer?: Happening["answer"]; made?: Happening };
+type Own = { at: number; event: string; calendar?: string; answer?: Happening["answer"]; made?: Happening; removed?: boolean };
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** What is always kept at hand, and how old it may be when somebody looks at a day. The week that began before today is a whole one. */
@@ -21,8 +22,35 @@ const covers = (s: Range, r: Range) => s.from <= r.from && s.to >= r.to;
 export const wishOf = (m: Made) => JSON.stringify(["day" in m.when ? [m.when.day, m.when.until] : [m.when.start, m.when.end], m.title, m.where, m.people.map((p) => p.email.toLowerCase()).sort()]);
 /** What a person saw of an event when they answered it. */
 export const sightOf = (h: Pick<Happening, "title" | "when" | "organizer">) => JSON.stringify(["day" in h.when ? [h.when.day, h.when.until] : [h.when.start, h.when.end], h.title, h.organizer?.email.toLowerCase() ?? ""]);
+/** What the person is editing. The server's tag may only arrive after they start. */
+export const revisionOf = (h: Happening) => createHash("sha256").update(JSON.stringify([h.calendar, h.id, times(h), "day" in h.when, h.title, h.where, h.link, h.invited.map((x) => x.toLowerCase()).filter((x) => x !== h.organizer?.email.toLowerCase()).sort()])).digest("hex");
 export const times = (h: Pick<Happening, "when">): Range => ("day" in h.when ? { from: Date.parse(h.when.day), to: Date.parse(h.when.until) } : { from: h.when.start, to: h.when.end });
 
+/** Words that say next to nothing of what an event is, and those that say nothing. */
+const LITTLE = new Set("meeting meet call talk chat session event appointment visit zoom teams online room https http www com 会议 开会 讨论 见面 预约 电话 活动 线上 在线".split(" ")), NOTHING = new Set("the and for with to at of in on by an my your mit und der die das im am".split(" "));
+/** The words of a name, and of Chinese every two characters that stand together. */
+const wordsOf = (s: string) => {
+  const t = s.normalize("NFKC").toLowerCase();
+  return { latin: new Set((t.replace(/\p{Script=Han}/gu, " ").match(/[\p{L}\p{N}]{2,}|\p{N}/gu) ?? []).filter((w) => !NOTHING.has(w))), han: new Set([...t.replace(/[和与跟同在的]/g, " ").matchAll(/(?=(\p{Script=Han}{2}))/gu)].map((x) => x[1])) };
+};
+/** Whether two names can mean one event: they share more than sets them apart. What only one of them says does not, nor what one says in another script. */
+export function sameName(a: string, b: string): boolean {
+  if (plain(a) && plain(a) === plain(b)) return true;
+  const x = wordsOf(a), y = wordsOf(b);
+  const [latin, han] = (["latin", "han"] as const).map((k) => { const both = [...x[k]].filter((w) => y[k].has(w)); return { both: both.filter((w) => !LITTLE.has(w)).length, apart: Math.min(x[k].size, y[k].size) - both.length }; });
+  // One other character makes two other pairs.
+  return latin.both + han.both > 0 && (!latin.apart || latin.both > latin.apart) && (!han.apart || han.both > 2 * han.apart);
+}
+/** Whether one place is the other, said more or less fully. */
+function samePlace(a: string, b: string): boolean {
+  const [few, many] = [a, b].map((s) => { const w = wordsOf(s); return [...w.latin, ...w.han]; }).sort((x, y) => x.length - y.length);
+  return few.some((w) => !LITTLE.has(w)) && few.every((w) => many.includes(w));
+}
+/** Whether two are one event: the same beginning, and a name or place that agrees. A whole day is mostly somewhere wide, a town, where more than one thing may be. */
+export function sameEvent(a: Pick<Happening, "title" | "when" | "where">, b: Pick<Happening, "title" | "when" | "where">): boolean {
+  if ("day" in a.when || "day" in b.when) return "day" in a.when && "day" in b.when && a.when.day === b.when.day && sameName(a.title, b.title);
+  return a.when.start === b.when.start && (sameName(a.title, b.title) || samePlace(a.where, b.where));
+}
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 /** Whether an invitation speaks of an event. Anybody can write the number and the organizer of a meeting into a mail of their own: unless it is `trusted` to come from the organizer, it has to say just what the calendar says. */
 export const speaksOf = (i: Invite, h: Pick<Happening, "uid" | "organizer" | "title" | "when" | "series">, trusted: boolean) => {
@@ -77,7 +105,10 @@ export class Agenda {
   /** The server itself is a little late with what has just been changed. */
   private recall(o: Owner, r: Range, asked: number, only: string) {
     for (const x of this.own(o.as)) if (x.at > asked - LAG) {
-      if (x.answer) this.write(o, x.event, x.answer, x.calendar);
+      // A read begun before an edit or deletion still has the old event.
+      if (only && x.calendar === only && x.at >= asked && x.removed) this.erase(o, only, x.event);
+      else if (only && x.calendar === only && x.at >= asked && x.made) this.insert(o, x.made);
+      else if (x.answer) this.write(o, x.event, x.answer, x.calendar);
       else if (x.made && x.made.calendar === only && covers(r, times(x.made)) && !this.event(o, x.made.id, x.made.calendar) && !this.has(o, { ...x.made, people: x.made.invited.map((email) => ({ email })) })) this.insert(o, x.made);
     }
   }
@@ -99,6 +130,8 @@ export class Agenda {
   }
   /** Has everything looked at again, unless it is resting from a failure. */
   poll(o: Owner) { this.want(o.as).all = true; this.next(o); }
+  /** The same at once, for what it failed for is over. */
+  wake(o: Owner) { const w = this.want(o.as); w.rest = w.until = 0; this.poll(o); }
   /** The calendars of an owner that hold anything. */
   private calendars(o: Owner) { return this.store.db.query<{ id: string }, [string]>("SELECT DISTINCT calendar id FROM events WHERE owner = ?").all(o.as); }
   /** When all of them were read last. */
@@ -119,6 +152,14 @@ export class Agenda {
     this.insert(o, h);
     this.changed();
   }
+  remove(o: Owner, calendar: string, event: string) {
+    this.note(o.as, { event, calendar, removed: true });
+    this.erase(o, calendar, event);
+    this.changed();
+  }
+  private erase(o: Owner, calendar: string, event: string) {
+    this.store.db.query("DELETE FROM events WHERE owner = ? AND calendar = ? AND id = ?").run(o.as, calendar, event);
+  }
   private insert(o: Owner, h: Happening) {
     const t = times(h);
     this.store.db.query("INSERT OR REPLACE INTO events (owner, calendar, id, uid, day, start, stop, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(o.as, h.calendar, h.id, h.uid, +("day" in h.when), t.from, t.to, JSON.stringify(h));
@@ -138,7 +179,8 @@ export class Agenda {
   /** Everything known of one calendar. */
   all(o: Owner, calendar: string) { return this.rows("owner = ? AND calendar = ?", o.as, calendar); }
 
-  private rows(where: string, ...args: (string | number)[]) { return this.store.db.query<{ json: string }, (string | number)[]>(`SELECT json FROM events WHERE ${where} ORDER BY start, stop DESC, id`).all(...args).map((r) => JSON.parse(r.json) as Happening); }
+  // Break ties by calendar so a refresh never changes which copy keeps its reminders.
+  private rows(where: string, ...args: (string | number)[]) { return this.store.db.query<{ json: string }, (string | number)[]>(`SELECT json FROM events WHERE ${where} ORDER BY start, stop DESC, id, calendar`).all(...args).map((r) => JSON.parse(r.json) as Happening); }
   /** One event. The same may lie in several calendars: without the `calendar` it is any of those that are not hidden. */
   event(o: Owner, id: string, calendar?: string, hide: Set<string> = NONE): Happening | undefined { return this.rows("owner = ? AND id = ?", o.as, id).find((h) => (calendar === undefined ? !hide.has(h.calendar) : h.calendar === calendar)); }
   /** Invitations that wait for an answer, a series once. */
@@ -159,12 +201,24 @@ export class Agenda {
   }
   private awaited(o: Owner, need: Range) { const b = this.busy(o), w = this.wants.get(o.as); return !!(b && covers(b, need)) || !!w && ((!!w.view && covers(w.view, need)) || w.days.some((d) => covers(d, need))); }
   /** All that lies between two times, for the page of the calendar; `quiet`: as it is known, without asking. What was declined is not shown. */
-  between(o: Owner, r: Range, quiet = false, hide: Set<string> = NONE): { events: Omit<Dated, "account" | "of">[]; sure: boolean; at: number | null; asking: boolean } {
+  between(o: Owner, r: Range, quiet = false, hide: Set<string> = NONE, writable: Set<string> = NONE): { events: Omit<Dated, "account" | "of">[]; sure: boolean; at: number | null; asking: boolean } {
     const last = quiet ? this.kept(o.as).spans.find((s) => covers(s, r)) : this.look(o, r, { from: r.from - 14 * DAY, to: r.to + 28 * DAY });
     const seen = new Set<string>(), key = (h: Happening) => `${h.uid || h.id}|${JSON.stringify(h.when)}`;
     // Whole days have no hours, so those of the days next to it may count as well. The same event in two calendars is one.
     const events = this.rows("owner = ? AND start < ? AND stop > ?", o.as, r.to + DAY, r.from - DAY).filter((h) => !hide.has(h.calendar) && h.answer !== "declined" && !seen.has(key(h)) && !!seen.add(key(h)));
-    return { events: events.map(({ invited, mine, file: _, ...h }) => ({ ...h, people: invited.length, sight: sightOf(h), ...this.may(o, { ...h, invited, mine }, [], meOf(o)) })), sure: this.whole(o, last, r), at: last?.at ?? null, asking: this.awaited(o, r) };
+    return { events: events.map((e) => this.told(o, e, writable)), sure: this.whole(o, last, r), at: last?.at ?? null, asking: this.awaited(o, r) };
+  }
+
+  /** An event as the window gets it. */
+  private told(o: Owner, e: Happening, writable: Set<string>): Omit<Dated, "account" | "of"> {
+    const { invited, mine, file: _, fileTag: _tag, ...h } = e;
+    const editable = mine && !h.off && !h.series && writable.has(h.calendar);
+    return { ...h, people: invited.length, sight: sightOf(h), ...(editable ? { revision: revisionOf(e) } : {}), ...this.may(o, e, [], meOf(o)) };
+  }
+  /** The next events of one calendar, as far as they are known, or its last ones when none is ahead. */
+  near(o: Owner, calendar: string, writable: Set<string> = NONE, most = 5): { events: Omit<Dated, "account" | "of">[]; past: boolean } {
+    const now = Date.now(), all = this.all(o, calendar).filter((h) => !h.off && h.answer !== "declined"), next = all.filter((h) => times(h).to > now), past = !next.length && all.length > 0;
+    return { events: (past ? all.slice(-most).reverse() : next.slice(0, most)).map((h) => this.told(o, h, writable)), past };
   }
 
   /** The day of an invitation, as far as it is known; `others`: whose events count as well. `ahead`: how far the clock of the person's computer is ahead of UTC then. */

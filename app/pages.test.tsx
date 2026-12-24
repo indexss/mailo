@@ -192,3 +192,126 @@ test("suggestions: turns one down, opens a draft, fills in a label", async () =>
   await app.waitFor("label-name");
   await app.waitUntil(() => app.value("label-name") === "快递收据");
 });
+
+test("a mail shows its to-do: ticked, taken off and brought back there", async () => {
+  const LEFT = /^还有 \d+ 天$|^[今明]天截止$/;
+  const app = await app0({ height: 760 });
+  await app.press("mail-1");
+  await app.waitFor("mail-todo");
+  expect(app.shows("text:回复房东是否续租")).toBe(true);
+  expect(app.layout("mail-todo")!.y).toBeGreaterThan(app.layout("summary")!.y);
+  await app.wait(400);
+  const row = app.layout("mail-todo")!;
+  for (const id of ["mail-todo-tick", "mail-todo-text", "due-1", "mail-todo-remove"]) {
+    const item = app.layout(id)!;
+    expect(Math.abs(item.y + item.height / 2 - row.y - row.height / 2)).toBeLessThan(1.5);
+  }
+  expect(row.height).toBeLessThanOrEqual(44);
+  await app.screenshot(".nsh/shots/mail-todo.png");
+  // Ticked, it stays where it is and can be opened again.
+  await app.press("mail-todo-tick");
+  await app.waitUntil(() => !app.texts().some((x) => LEFT.test(x)));
+  // Two presses within half a second count as one double click, which a box takes once.
+  await app.wait(900);
+  expect(app.shows("mail-todo")).toBe(true);
+  await app.screenshot(".nsh/shots/mail-todo-done.png");
+  await app.press("mail-todo-tick");
+  await app.waitUntil(() => app.texts().some((x) => LEFT.test(x)));
+  await app.press("mail-todo-remove");
+  await app.waitUntil(() => !app.shows("mail-todo"));
+  await app.press("undo");
+  await app.waitFor("mail-todo");
+  // A mail without one shows nothing.
+  await app.press("mail-6");
+  await app.waitUntil(() => app.shows("summary") && !app.shows("mail-todo"));
+});
+
+test("switching mail closes the deadline picker without changing the next to-do", async () => {
+  const app = await app0({ height: 760 });
+  // The first mail has a date, the third has none. The second must keep its date and hour.
+  for (const [mail, key] of [[1, "j"], [3, "k"]] as const) {
+    await app.press(`mail-${mail}`);
+    await app.waitFor(`due-${mail}`);
+    await app.press(`due-${mail}`);
+    await app.waitFor("due-ok");
+    await app.keyboard.press(key);
+    await app.waitFor("due-2");
+    const stayed = app.shows("due-ok");
+    if (stayed) await app.keyboard.press("escape");
+    await app.wait(200);
+    expect(app.texts().some((x) => /周四 15:00$/.test(x))).toBe(true);
+    expect(stayed).toBe(false);
+  }
+  await app.screenshot(".nsh/shots/mail-todo-switch.png");
+});
+
+test("the to-do of a mail shows whichever mailbox the page of to-dos is set to, and is the same one there", async () => {
+  const app = await app0({ height: 760 });
+  await app.press("nav-todos");
+  await app.waitFor("todo-1");
+  await app.press("box-me@qq.example");
+  await app.waitUntil(() => !app.shows("todo-1"));
+  await app.press("nav-inbox");
+  await app.press("mail-1");
+  await app.waitFor("mail-todo");
+  await app.press("mail-todo-tick");
+  await app.wait(300);
+  await app.press("nav-todos");
+  await app.waitFor("page-todos");
+  expect(app.shows("todo-1")).toBe(false);
+  await app.press("box-all");
+  await app.press("done-fold");
+  await app.waitFor("todo-1");
+});
+
+test("a to-do made out of an open mail appears in it, and its days open over the page of the mail", async () => {
+  const app = await app0({ height: 760 });
+  await app.press("mail-4");
+  await app.waitFor("html-mail");
+  expect(app.shows("mail-todo")).toBe(false);
+  await app.press("make-todo");
+  await app.waitFor("mail-todo");
+  // A click anywhere else on this computer closes the panel, as it should: then it is opened again.
+  for (let left = 4; ; left--) {
+    try {
+      await app.press("text:设截止时间");
+      await app.waitFor("text:一");
+      await app.wait(400);
+      await app.screenshot(".nsh/shots/mail-todo-due.png");
+      await app.press("text:15");
+      break;
+    } catch (e) { if (!left) throw e; }
+  }
+  await app.wait(200);
+  // An outside click also saves the chosen day and can close the panel just before the press.
+  if (app.shows("due-ok")) {
+    try { await app.press("due-ok"); } catch (e) { if (app.shows("due-ok")) throw e; }
+  }
+  await app.waitUntil(() => app.texts().some((x) => /^\d+月15日 周.$/.test(x)));
+});
+
+const end = (app: Awaited<ReturnType<typeof app0>>, id: string) => app.layout(id)!.y + app.layout(id)!.height;
+test("with room enough all of the head of a web mail shows, and the mail follows it", async () => {
+  const app = await app0({ height: 760 });
+  await app.press("mail-4");
+  await app.waitFor("html-mail");
+  await app.press("make-todo");
+  await app.waitFor("mail-todo");
+  await app.wait(400);
+  const summary = app.layout("mail-summary")!, row = app.layout("mail-todo")!;
+  expect(row.x).toBe(summary.x);
+  expect(row.width).toBe(summary.width);
+  expect(row.y - end(app, "mail-summary")).toBe(8);
+  expect(app.layout("html-mail")!.y - end(app, "mail-todo")).toBe(8);
+});
+
+test("what was done in one mailbox cannot be taken back in another", async () => {
+  const app = await app0({ height: 760 });
+  await app.press("mail-1");
+  await app.waitFor("mail-todo");
+  await app.press("mail-todo-remove");
+  await app.waitFor("undo");
+  await app.press("use-mine");
+  await app.waitFor("account-email");
+  expect(app.shows("undo")).toBe(false);
+});

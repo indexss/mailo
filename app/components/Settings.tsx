@@ -2,11 +2,13 @@ import { effect, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import { currentWindow, Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { ask, cancelSignIn, signInMicrosoft } from "../core";
-import { accent, accounts, allowed, attempt, boxName, cards, chooseNotifying, choosePictured, notifying, givenName, keepPast, nameBox, plainName, labels, pastOf, pictured, reach, chooseCards, chooseCompletion, chooseUiLanguage, completion, explain, keeps, settings, uiLanguage, type Desk, type Label, type Past, server as home } from "../state";
+import { accent, accounts, allowed, attempt, boxName, cards, chinese, chooseNotifying, choosePictured, notifying, remindersOn, givenName, keepPast, nameBox, plainName, labels, pastOf, pictured, reach, chooseCards, chooseCompletion, chooseUiLanguage, completion, explain, keeps, settings, uiLanguage, type Desk, type Label, type Past, server as home } from "../state";
+import { Reminders } from "./Reminders";
 import { Colors, freeColor } from "./Colors";
 import { Button, Card, Choice, Field, glass, Line, task } from "./kit";
 import { ServerPage } from "./Server";
 import { openSignatures } from "./Signature";
+import { UpdateCard } from "./Update";
 
 export type Tab = "general" | "accounts" | "ai" | "rules" | "memory" | "server";
 const tab = signal<Tab>("general");
@@ -17,6 +19,7 @@ const Wrong = (props: { text: string | null }) => <If when={props.text}><View se
 function General() {
   return (
     <>
+    <UpdateCard />
     <Card>
       <Line first label={t("ui_language")}><Choice id="ui" value={uiLanguage()} options={[{ value: "system" as const, label: t("system") }, ...languages]} onChange={chooseUiLanguage} /></Line>
       <Line label={t("summary_language")}><Choice id="summary" value={settings().summaryLanguage} options={languages} onChange={(language) => attempt(ask("setLanguage", { language }))} /></Line>
@@ -25,14 +28,17 @@ function General() {
       <Line label={t("remote_pictures")}><Choice id="pictures" value={pictured()} options={[{ value: true, label: t("always") }, { value: false, label: t("when_asked") }]} onChange={choosePictured} /></Line>
       <Line label={t("completion")}><Choice id="completion" value={completion()} options={[{ value: true, label: t("on") }, { value: false, label: t("off") }]} onChange={chooseCompletion} /></Line>
     </Card>
-    <If when={notifying() && allowed() === "denied"}><Note>{t(glass ? "notify_denied" : "notify_denied_here")}</Note></If>
-    <If when={notifying() && allowed() === "unavailable"}><Note>{t(glass ? "notify_unavailable" : "notify_unavailable_here")}</Note></If>
+    <Text class="px-1 pt-5 pb-2 text-[13px] text-foreground">{t("remind_title")}</Text>
+    <Card><View class="px-3.5 py-1"><Reminders id="default" /></View></Card>
+    <Note>{t("remind_note")}</Note>
+    <If when={(notifying() || remindersOn()) && allowed() === "denied"}><Note>{t(glass ? "notify_denied" : "notify_denied_here")}</Note></If>
+    <If when={(notifying() || remindersOn()) && allowed() === "unavailable"}><Note>{t(glass ? "notify_unavailable" : "notify_unavailable_here")}</Note></If>
     </>
   );
 }
 
 /** How many of the newest mails the AI goes through, for each account. Every use of it keeps its own numbers. */
-export function PastPicker(props: { title?: string; value: Past; onChange: (p: Past) => void }) {
+export function PastPicker(props: { /** Where another one stands on the same page. */ id?: string; title?: string; value: Past; onChange: (p: Past) => void }) {
   return (
     <>
       <Text class="px-1 pt-5 pb-2 text-[13px] text-foreground">{props.title ?? t("past_title")}</Text>
@@ -41,7 +47,7 @@ export function PastPicker(props: { title?: string; value: Past; onChange: (p: P
           {(a, i) => (
             <Line first={i() === 0} label={boxName(a())} mark={<View class="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: a().color }} />}>
               <Text class="pr-2 text-[13px] text-muted-foreground">{t("newest")}</Text>
-              <View class="w-[72px]"><Field id={`past-${a().email}`} value={props.value[a().email] ? String(props.value[a().email]) : ""} hint="0" most={4} onChange={(v) => props.onChange({ ...props.value, [a().email]: Math.min(1000, Number(v.replace(/\D/g, "")) || 0) })} /></View>
+              <View class="w-[72px]"><Field id={`${props.id ?? "past"}-${a().email}`} value={props.value[a().email] ? String(props.value[a().email]) : ""} hint="0" most={4} onChange={(v) => props.onChange({ ...props.value, [a().email]: Math.min(1000, Number(v.replace(/\D/g, "")) || 0) })} /></View>
               <Text class="pl-2 text-[13px] text-foreground">{t("mails")}</Text>
             </Line>
           )}
@@ -57,7 +63,7 @@ function Ai() {
   const kind = signal(now.kind), baseUrl = signal(now.baseUrl), model = signal(now.model), key = signal("");
   const work = task();
   const ok = signal(false);
-  const past = signal<Past>(untracked(() => pastOf("read")));
+  const past = signal<Past>(untracked(() => pastOf("read"))), found = signal<Past>(untracked(() => pastOf("events")));
   const count = signal(String(untracked(() => settings().readFirst)));
   const apply = () => { if (Number(count())) { count.set(String(Math.min(1000, Number(count())))); attempt(ask("setReadFirst", { count: Number(count()) })); } };
   const pick = (k: typeof now.kind) => {
@@ -92,6 +98,10 @@ function Ai() {
       <Note>{t("read_first_note")}</Note>
       <PastPicker value={past()} onChange={past.set} />
       <View class="flex-row justify-end pt-3"><Button id="read-past" label={t("read_past")} disabled={!reach(past()) || !settings().ai.hasKey} onPress={() => { keepPast("read", past()); attempt(ask("readPast", past())); }} /></View>
+      <View class="h-3" />
+      <PastPicker id="events" title={t("settles_past")} value={found()} onChange={found.set} />
+      <Note>{t("settles_past_note")}</Note>
+      <View class="flex-row justify-end pt-3"><Button id="find-events" label={t("settles_find")} disabled={!reach(found()) || !settings().ai.hasKey} onPress={() => { keepPast("events", found()); attempt(ask("findEvents", found())); }} /></View>
     </>
   );
 }
@@ -195,8 +205,8 @@ export function AddAccount(props: { done?: () => void }) {
   const server = (s: string, port: number) => { const [host, p] = s.trim().split(":"); return { host, port: Number(p) || port }; };
   const microsoft = () => provider() === "outlook";
   const add = () => void work.run(async () => {
-    // There the person signs in on Microsoft's own page.
-    if (microsoft()) await signInMicrosoft(name(), t("sign_in") === "Sign in" ? "en" : "zh");
+    // There the person signs in on Microsoft's own page. The calendar is not asked for: not every organization allows it, and that must not keep the mail out. The calendar page asks by itself.
+    if (microsoft()) await signInMicrosoft(name(), chinese() ? "zh" : "en");
     else await ask("addAccount", { email: email(), name: name(), password: password(), ...(provider() === "other" ? { imap: server(imap(), 993), smtp: server(smtp(), 465) } : {}) });
     for (const s of [email, name, password]) s.set("");
     props.done?.();
@@ -241,22 +251,27 @@ function Accounts() {
       <If when={mine().length}>
         <Card>
           <Each of={mine()}>
-            {(a, i) => (
+            {(a, i) => (<>
               <View class="mx-3.5 min-h-[48px] flex-row items-center gap-2.5 py-1.5" classList={{ "border-t border-border": i() > 0 }}>
                 <View role="button" testID={`dot-${a().email}`} accessibilityLabel={t("choose_color")} onPress={() => coloring.set(coloring() === a().email ? null : a().email)} class="h-[18px] w-[18px] rounded-full" style={{ backgroundColor: a().color, boxShadow: coloring() === a().email ? `0 0 0 2.5px ${accent()}80` : undefined }} />
                 <View class="w-[140px] flex-row"><Field id={`name-${a().email}`} value={givenName(a().email)} hint={plainName(a())} onChange={(v) => nameBox(a().email, v.slice(0, 30))} /></View>
-                <View class="flex-1">
-                  <Text class="text-[12px] text-foreground" style={{ numberOfLines: 1 }}>{a().email}</Text>
-                  <If when={a().status !== "error" && a().push !== null}><Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>{`${t(a().push ? "pushed" : "polled")}${a().delay === undefined ? "" : `  ${t("delay", { s: (a().delay! / 1000).toFixed(1) })}`}`}</Text></If>
-                </View>
-                <Button id={`signature-${a().email}`} label={t(a().signature ? "signature" : "add_signature")} onPress={() => openSignatures(a().email)} />
-                <If when={sure() === a().email} else={<Button id={`remove-${a().email}`} label={t("remove_account")} onPress={() => sure.set(a().email)} />}>
+                <View class="flex-1" />
+                {/* While it asks, only the answers: more buttons do not fit into a narrow window. */}
+                <If when={sure() === a().email} else={<>
+                  <Button id={`signature-${a().email}`} label={t(a().signature ? "signature" : "add_signature")} onPress={() => openSignatures(a().email)} />
+                  <Button id={`remove-${a().email}`} label={t("remove_account")} onPress={() => sure.set(a().email)} />
+                </>}>
                   <Button id="remove-cancel" label={t("cancel")} onPress={() => sure.set(null)} />
                   <View class="w-2" />
                   <Button id="remove-sure" danger label={t("remove_account")} onPress={() => { sure.set(null); attempt(ask("removeAccount", { email: a().email })); }} />
                 </If>
               </View>
-            )}
+              {/* Below, with the whole width to itself, so that it can be read to the end. */}
+              <View class="mr-3.5 mb-2 ml-[42px]">
+                <Text class="text-[12px] text-foreground">{a().email}</Text>
+                <If when={a().status !== "error" && a().push !== null}><Text class="text-[11px] text-muted-foreground">{`${t(a().push ? "pushed" : "polled")}${a().delay === undefined ? "" : `  ${t("delay", { s: (a().delay! / 1000).toFixed(1) })}`}`}</Text></If>
+              </View>
+            </>)}
           </Each>
         </Card>
         <Each of={accounts().filter((a) => a.email === coloring())} key={(a) => a.email}>{(a) => <View class="px-3.5 pt-1" testID="account-color"><Colors value={a().color} onPick={(color) => attempt(ask("setColor", { email: a().email, color }))} /></View>}</Each>

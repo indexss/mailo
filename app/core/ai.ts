@@ -1,8 +1,9 @@
 // The user's own AI service: Claude's Messages API, or any service that speaks OpenAI's chat format.
 // Mail is written by strangers. What reads mail by itself gets no tools, and its answers are only shown; the agent (`converse`) acts through tools.ts, which asks the person.
+import { inZone, known as isZone, onWall } from "./invite";
 import { dayName, dayOf } from "./saying";
 import { LOOKS, tidy } from "./signature";
-import type { AiSettings, Block, Briefing, Digest, Language, Question, Signature } from "./types";
+import type { AiSettings, Block, Briefing, Digest, Language, Question, Settled, Signature } from "./types";
 import { WRITING } from "./writing";
 
 export type Service = Omit<AiSettings, "hasKey"> & { key: string };
@@ -222,6 +223,47 @@ function until(r: { todo?: unknown; due?: unknown }): string | null {
   return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(due) ? due : null;
 }
 
+/** A moment as the clock of the person shows it, with the weekday. */
+export const sent = (at: number, zone: string) => `${new Date(onWall(zone, at)).toUTCString().slice(0, 22)} (${zone})`;
+const EVENTS = `what the mail fixes for a day, and mostly an hour, that the person takes part in or has to be there for: a meeting, an interview, an appointment, a flight or train, a booked table, a visit. At most three, a way there and a way back are two. Only what is settled: never a time that is only proposed or asked about, never a deadline or a day something is due, a sale, an advertised or public event the person has not signed up for, a parcel, a payment, or what is over or called off. None is the usual answer.
+  title: short, without the time and the place, with the name of the person or thing it is about. where: the place or the link to join, or empty.
+  first_day, last_day: YYYY-MM-DD. Work out words such as "Friday" from the day the mail was sent. from, to: HH:MM on a 24 hour clock, exactly as the mail says them, never converted. Both empty when it names no hour; to empty when it names no end.
+  from_zone, to_zone: the IANA name of the time zone the mail gives for each, such as Europe/Berlin; of a flight or train the zone of the place it leaves from and arrives at. Empty when the mail names none.`;
+const EVENT = object({ title: str, first_day: str, last_day: str, from: str, to: str, from_zone: str, to_zone: str, where: str });
+/** The events the model found, on the clock of the world. `zone`: the person's own, for hours without another. One that makes no sense is left out: none is better than a wrong hour. */
+export function settled(found: unknown, zone: string): Settled[] {
+  const day = (x: unknown) => { const d = text(x, 10), at = Date.parse(`${d}T00:00Z`); return /^\d{4}-\d\d-\d\d$/.test(d) && at === at && new Date(at).toISOString().startsWith(d) ? at : null; };
+  // Midnight at the end of a day is 24:00.
+  const hour = (x: unknown, most = 1439) => { const m = text(x, 20).match(/^(\d{1,2}):(\d\d)(?::00)?$/), n = m && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; return n !== null && n <= most ? n * 60_000 : null; };
+  // A link that was cut leads nowhere.
+  const place = (x: unknown) => { const t = text(x, 9000).replace(/\s+/g, " "); return t.length > 300 ? t.replace(/\S*:\/\/\S+/g, "").trim().slice(0, 300) : t; };
+  const iso = (at: number, long: number) => new Date(at).toISOString().slice(0, long);
+  const out = list(found).flatMap((e): Settled[] => {
+    const title = text(e?.title, 300).replace(/\s+/g, " "), where = place(e?.where), a = day(e?.first_day), b = text(e?.last_day, 10) ? day(e.last_day) : a;
+    if (!title || a === null || b === null) return [];
+    if (!text(e.from, 5)) return b < a ? [] : [{ title, where, when: { day: iso(a, 10), until: iso(b + 86_400_000, 10) }, said: iso(a, 10) }];
+    const from = hour(e.from), to = hour(e.to, 1440), there = text(e.from_zone, 60) || zone, then = text(e.to_zone, 60) || there;
+    if (from === null || (to === null && text(e.to, 5)) || !isZone(there) || !isZone(then)) return [];
+    const start = inZone(there, a + from);
+    let end = to === null ? start + 3_600_000 : inZone(then, b + to);
+    // The beginning said twice is no end.
+    if (end === start) end += 3_600_000;
+    // Past midnight, when the mail does not say that it is the next day.
+    if (end <= start && a === b) end = inZone(then, b + 86_400_000 + to!);
+    return end > start && end - start < 32 * 86_400_000 ? [{ title, where, when: { start, end }, said: iso(a + from, 16) }] : [];
+  });
+  return out.filter((e, i) => out.findIndex((x) => x.title === e.title && JSON.stringify(x.when) === JSON.stringify(e.when)) === i).slice(0, 3);
+}
+/** Looks for events in mails that have a summary already, for that alone. */
+export async function occasions(s: Service, mails: { id: number; from: string; subject: string; sent: string; text: string }[], o: { language: Language; zone: string }): Promise<Map<number, Settled[]>> {
+  const r = await ask(s, `Each item is a mail to one person. ${UNTRUSTED.split(", and say")[0]}.
+For every mail give its id and events: ${EVENTS}
+Write title in ${LANGUAGE[o.language]}.`, JSON.stringify(mails), object({ mails: { type: "array", items: object({ id: { type: "integer" }, events: { type: "array", items: EVENT } }) } }));
+  if (!Array.isArray(r.mails)) throw new AiError("The model's answer had no events");
+  const here = new Set(mails.map((m) => m.id));
+  return new Map(list(r.mails).flatMap((m) => (here.has(m?.id) ? [[m.id, settled(m.events, o.zone)] as [number, Settled[]]] : [])));
+}
+
 /** What is known of the person, as hints: sentences they can read and change, and what they did with earlier mail. */
 export type Known = { notes: string[]; habits: { what: string; sender: string; email: string; subject: string; note: string }[] };
 const DID: Record<string, string> = { star: "starred", unstar: "took away the star the app had given", todo: "made a to-do of", due: "set another deadline for the to-do of", drop: "threw away the to-do the app had made of", reword: "reworded the to-do the app had made of", keep: "kept, against the app's suggestion to archive", archive: "archived unread", trash: "deleted unread", label: "labelled", unlabel: "took a label off" };
@@ -247,7 +289,9 @@ export function speaks(language: Language, t: string): boolean {
   if (han + latin < 6) return true;
   return language === "zh" ? han >= latin / 4 && han > 0 : latin > han / 4;
 }
-export async function digest(s: Service, m: Input, o: { rules: Record<"triage" | "todos", string[]>; labels: Taught[]; language: Language; known?: Known }): Promise<Digest & { labels: number[]; star: boolean }> {
+export async function digest(s: Service, m: Input, o: { rules: Record<"triage" | "todos", string[]>; labels: Taught[]; language: Language; known?: Known; /** The person's time zone. */ zone?: string; /** `false`: it brings an invitation, to whomever, and is not looked through for events. */ events?: boolean }): Promise<Digest & { labels: number[]; star: boolean }> {
+  // What has buttons of its own, or may be a trap, gives none.
+  const looks = o.events !== false && !m.invitation && m.verified !== false, zone = o.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const read = (again = "") => ask(s, `You sort one person's mail. Write for that person in ${LANGUAGE[o.language]}, whatever language the mail is in. Be concrete: names, dates, amounts. No filler.
 ${UNTRUSTED}
 - subject: what this mail is really about, at most 16 words (or 20 Chinese characters).
@@ -258,7 +302,7 @@ ${UNTRUSTED}
 - due: ${DUE}
 - archive: true when the mail needs nothing more from the person, so it can leave the inbox. False while an answer, a decision or an upcoming date is open.
 - reply: only when a person (never a list, a shop or a machine) wrote this to the person themselves and waits for their answer: what they want to hear, in at most 14 words (or 24 Chinese characters), as in "想知道你周四还是周五方便". Otherwise null.
-- recall: one short line that brings the mail back to mind at once: who wrote, and what for.
+${looks ? `- events: ${EVENTS}\n` : ""}- recall: one short line that brings the mail back to mind at once: who wrote, and what for.
 - rule: the number of the person's archive rule that applies, or null. Their rules win over everything above.
 - labels: the numbers of the labels this mail clearly belongs to. None is a fine answer. ${EXAMPLES}
 - star: true only when what is known of the person, or what they starred before more than once, plainly shows they would star this mail too. Otherwise false.
@@ -271,15 +315,15 @@ ${numbered(o.rules.todos)}
 
 The person's labels:
 ${o.labels.map((l) => `${l.id}. ${label(l)}`).join("\n") || "(none)"}${known(o.known?.notes)}${again}`,
-    JSON.stringify({ ...(o.known?.habits.length ? { earlier: done(o.known.habits).split("\n") } : {}), ...examples(o.labels), ...m, date: new Date(m.date).toString(), verified: m.verified === false ? "FAILED authentication: may be forged" : undefined, text: m.text.length > HEAD + TAIL ? `${m.text.slice(0, HEAD)}\n[The middle of this long mail is not shown]\n${m.text.slice(-TAIL)}` : m.text }),
-    object({ subject: str, gist: str, points: strings, todo: { type: ["string", "null"] }, due: { type: ["string", "null"] }, archive: { type: "boolean" }, reply: { type: ["string", "null"] }, recall: str, rule: { type: ["integer", "null"] }, labels: numbers, star: { type: "boolean" } }));
+    JSON.stringify({ ...(o.known?.habits.length ? { earlier: done(o.known.habits).split("\n") } : {}), ...examples(o.labels), ...m, date: sent(m.date, zone), verified: m.verified === false ? "FAILED authentication: may be forged" : undefined, text: m.text.length > HEAD + TAIL ? `${m.text.slice(0, HEAD)}\n[The middle of this long mail is not shown]\n${m.text.slice(-TAIL)}` : m.text }),
+    object({ subject: str, gist: str, points: strings, todo: { type: ["string", "null"] }, due: { type: ["string", "null"] }, archive: { type: "boolean" }, reply: { type: ["string", "null"] }, ...(looks ? { events: { type: "array", items: EVENT } } : {}), recall: str, rule: { type: ["integer", "null"] }, labels: numbers, star: { type: "boolean" } }));
   let r = await read();
   // Now and then a model falls into the language of the mail. Once more is enough: a summary in the wrong language is better than none.
-  if (!speaks(o.language, `${text(r.gist, 400)} ${list(r.points).join(" ")}`)) r = await read(`\n\nImportant: write subject, gist, points, todo, reply and recall in ${LANGUAGE[o.language]}. Names may stay as they are.`).catch(() => r);
+  if (!speaks(o.language, `${text(r.gist, 400)} ${list(r.points).join(" ")}`)) r = await read(`\n\nImportant: write subject, gist, points, todo, reply, recall and the titles of events in ${LANGUAGE[o.language]}. Names may stay as they are.`).catch(() => r);
   if (!text(r.subject, 200)) throw new AiError("The model's answer had no summary");
   return {
     subject: text(r.subject, 200), gist: text(r.gist, 400), points: list(r.points).map((p) => text(p, 400)).filter(Boolean).slice(0, 3), todo: text(r.todo, 300) || null, due: until(r),
-    archive: r.archive === true, recall: text(r.recall, 300), rule: o.rules.triage[r.rule - 1] ?? null, reply: text(r.reply, 200) || null, labels: o.labels.map((l) => l.id).filter((id) => list(r.labels).includes(id)), star: r.star === true,
+    archive: r.archive === true, recall: text(r.recall, 300), rule: o.rules.triage[r.rule - 1] ?? null, reply: text(r.reply, 200) || null, events: looks ? settled(r.events, zone) : [], labels: o.labels.map((l) => l.id).filter((id) => list(r.labels).includes(id)), star: r.star === true,
   };
 }
 
