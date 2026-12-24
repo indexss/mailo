@@ -650,7 +650,8 @@ test("a token called back before its time is replaced, and a server that wants t
   await until(() => !h.busy() && h.engine.calendars().list[0].error);
   await Bun.sleep(20);
   const m = h.ms.calls.length;
-  for (let i = 0; i < 5; i++) { h.engine.wake({ lost: true }); await Bun.sleep(10); }
+  // Only the calendars: cutting the mail off again while it connects makes it wait longer each time.
+  for (let i = 0; i < 5; i++) { h.shelves().check(true); await Bun.sleep(10); }
   expect(h.ms.calls.length).toBe(m);
   expect(h.titles()).toEqual(["Later", "Mine"]);
   await h.mailWorks();
