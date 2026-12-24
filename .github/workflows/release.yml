@@ -13,7 +13,20 @@ permissions:
 env:
   TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
 jobs:
+  # First, so that a version nobody described stops before anything is built.
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - if: env.TAG != ''
+        run: sh .github/notes.sh "$TAG" > notes.md
+      - if: env.TAG != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
   build:
+    needs: notes
     strategy:
       fail-fast: false
       matrix:
@@ -55,6 +68,6 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           merge-multiple: true
-      - run: gh release create "$TAG" mailo-macos-* --verify-tag --repo "$GITHUB_REPOSITORY" --title "mailo ${TAG#v}" --generate-notes
+      - run: gh release create "$TAG" mailo-macos-* --verify-tag --repo "$GITHUB_REPOSITORY" --title "mailo ${TAG#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
